@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from model_quarantine.hashutil import read_prefix
@@ -89,6 +90,56 @@ def _scan_template_file(path: Path) -> tuple[Verdict, list[str]]:
     return worst, details
 
 
+def _normalize_template(text: str) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return text[:-1] if text.endswith("\n") else text
+
+
+def _sidecar_templates(path: Path) -> dict[str, str]:
+    from gguf_radar.compare_template import templates_from_config_text
+
+    try:
+        text = path.read_text(encoding="utf-8")
+        return templates_from_config_text(path.name, text)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return {}
+
+
+def _base_templates(base: str) -> tuple[dict[str, str] | None, str | None]:
+    from gguf_radar.compare_template import (
+        CompareError,
+        load_base_templates,
+        make_hub_client,
+        parse_base_option,
+    )
+
+    try:
+        choice = parse_base_option(base)
+        templates, _origin = load_base_templates(choice, make_hub_client())
+    except (CompareError, OSError, ValueError) as exc:
+        return None, str(exc)
+    return templates, None
+
+
+def _compare_sidecar(path: Path, base: str) -> tuple[Verdict, list[str]]:
+    local = _sidecar_templates(path)
+    if not local:
+        return Verdict.WARN, [f"{path.name}: chat template を読めない"]
+    remote, error = _base_templates(base)
+    if remote is None:
+        return Verdict.WARN, [f"{path.name}: compare-template error: {error}"]
+    details: list[str] = []
+    differed = False
+    for name, text in local.items():
+        expected = remote.get(name) or remote.get("default")
+        if expected is None or _normalize_template(text) != _normalize_template(expected):
+            differed = True
+            details.append(f"{path.name}: 元モデルと template 差分あり ({name})")
+    if differed:
+        return Verdict.WARN, details
+    return Verdict.PASS, [f"{path.name}: 元モデルと template 差分なし"]
+
+
 def _compare_base(target: Path, base: str) -> tuple[Verdict, list[str]]:
     from gguf_radar.compare_template import compare_target, make_hub_client
 
@@ -142,13 +193,23 @@ def check_l2(root: Path, *, base: str | None = None) -> LayerResult:
             reasons.append(f"{path.name}: SUSPICIOUS")
 
     if base:
-        target = ggufs[0] if ggufs else root
-        mapped, diff_details = _compare_base(target, base)
-        details.extend(diff_details)
-        if mapped is Verdict.WARN and verdict is not Verdict.FAIL:
-            verdict = Verdict.WARN
-            reasons.append("元モデルと template 差分あり")
-        elif mapped is Verdict.PASS:
+        targets: list[tuple[Path, bool]] = [(path, True) for path in ggufs]
+        targets.extend((path, False) for path in templates)
+        if not targets and root.is_file():
+            targets.append((root, True))
+        compared_ok = True
+        for target, is_gguf in targets:
+            mapped, diff_details = (
+                _compare_base(target, base) if is_gguf else _compare_sidecar(target, base)
+            )
+            details.extend(diff_details)
+            if mapped is Verdict.WARN and verdict is not Verdict.FAIL:
+                verdict = Verdict.WARN
+                compared_ok = False
+                reasons.append(f"{target.name}: 元モデルと template 差分あり")
+            elif mapped is not Verdict.PASS:
+                compared_ok = False
+        if compared_ok:
             reasons.append("元モデルと差分なし")
 
     if verdict is Verdict.FAIL:

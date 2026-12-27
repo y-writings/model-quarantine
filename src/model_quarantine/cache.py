@@ -8,7 +8,12 @@ reused by a later online request.
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
+import tempfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -24,6 +29,17 @@ class Allowlist:
         self._data: dict[str, Any] = {"entries": {}, "approvals": {}}
         self.load()
 
+    @contextmanager
+    def _locked(self, exclusive: bool) -> Iterator[None]:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = self.path.with_name(self.path.name + ".lock")
+        with lock_path.open("a+", encoding="utf-8") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
     def load(self) -> None:
         if not self.path.is_file():
             self._data = {"entries": {}, "approvals": {}}
@@ -38,13 +54,54 @@ class Allowlist:
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        with tmp.open("w", encoding="utf-8") as fh:
-            json.dump(self._data, fh, indent=2, sort_keys=True)
-            fh.write("\n")
-        tmp.replace(self.path)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=self.path.name + ".",
+            suffix=".tmp",
+            dir=self.path.parent,
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(self._data, fh, indent=2, sort_keys=True)
+                fh.write("\n")
+            Path(tmp_name).replace(self.path)
+        except Exception:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
+
+    def _mutate(self, apply: Callable[[], None]) -> None:
+        with self._locked(exclusive=True):
+            self.load()
+            apply()
+            self.save()
 
     def lookup(
+        self,
+        repo: str | None,
+        revision: str | None,
+        digest: str,
+        files: list[FileDigest],
+        base: str | None = None,
+        *,
+        trust_digest: str,
+        tools: str | None = None,
+        require_origin_verified: bool = False,
+        base_digest: str | None = None,
+    ) -> dict[str, Any] | None:
+        with self._locked(exclusive=False):
+            self.load()
+            return self._lookup_unlocked(
+                repo,
+                revision,
+                digest,
+                files,
+                base=base,
+                trust_digest=trust_digest,
+                tools=tools,
+                require_origin_verified=require_origin_verified,
+                base_digest=base_digest,
+            )
+
+    def _lookup_unlocked(
         self,
         repo: str | None,
         revision: str | None,
@@ -98,7 +155,9 @@ class Allowlist:
         return None
 
     def approval_for(self, digest: str) -> Approval | None:
-        raw = self._data["approvals"].get(digest)
+        with self._locked(exclusive=False):
+            self.load()
+            raw = self._data["approvals"].get(digest)
         if not raw:
             return None
         return Approval(
@@ -119,7 +178,7 @@ class Allowlist:
             tools,
             result.base_digest,
         )
-        self._data["entries"][key] = {
+        entry = {
             "repo": result.repo,
             "revision": result.revision,
             "base": result.base,
@@ -137,7 +196,11 @@ class Allowlist:
             "origin_verified": bool(result.origin_verified),
             "checked_at": datetime.now(timezone.utc).isoformat(),
         }
-        self.save()
+
+        def apply() -> None:
+            self._data["entries"][key] = entry
+
+        self._mutate(apply)
 
     def record_approval(self, result: CheckResult, reason: str) -> Approval:
         reason = reason.strip()
@@ -149,8 +212,11 @@ class Allowlist:
             files={f.path: f.sha256 for f in result.files},
             content_digest=result.content_digest,
         )
-        self._data["approvals"][result.content_digest] = approval.to_dict()
-        self.save()
+
+        def apply() -> None:
+            self._data["approvals"][result.content_digest] = approval.to_dict()
+
+        self._mutate(apply)
         return approval
 
 

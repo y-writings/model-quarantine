@@ -8,6 +8,7 @@ from pathlib import Path
 from gguf_radar.cdr import build_test_gguf
 
 from model_quarantine.api import lookup
+from model_quarantine.cache import Allowlist
 from model_quarantine.checker import check_path
 from model_quarantine.config import load_settings
 from model_quarantine.hashutil import sha256_file
@@ -244,6 +245,35 @@ def test_cache_reruns_when_base_changes(iso_env: Path) -> None:
     )
     assert second.cache_hit is False
     assert second.base == str(base)
+
+
+def test_l2_compares_every_template_against_base(tmp_path: Path) -> None:
+    model = tmp_path / "mixed"
+    model.mkdir()
+    build_test_gguf(model / "model.gguf", chat_template=CLEAN_TMPL)
+    (model / "chat_template.jinja").write_text(CLEAN_TMPL + " sidecar", encoding="utf-8")
+    base = tmp_path / "base.jinja"
+    base.write_text(CLEAN_TMPL, encoding="utf-8")
+    result = check_l2(model, base=str(base))
+    assert result.verdict is Verdict.WARN
+    assert any("chat_template.jinja" in detail for detail in result.details)
+
+
+def test_allowlist_keeps_approval_across_concurrent_store(iso_env: Path) -> None:
+    model = write_safetensors_model(iso_env / "model", code="x = 1\n")
+    settings = load_settings()
+    hub = FakeHub(model)
+    result = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    first = Allowlist(settings.allowlist_path)
+    second = Allowlist(settings.allowlist_path)
+    first.record_approval(result, "reviewed bundled loader")
+    second.store_result(result)
+    latest = Allowlist(settings.allowlist_path)
+    approval = latest.approval_for(result.content_digest)
+    assert approval is not None
+    assert approval.reason == "reviewed bundled loader"
 
 
 def test_l2_scans_sidecar_template_when_gguf_present(tmp_path: Path) -> None:

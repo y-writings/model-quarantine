@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from model_quarantine.api import check, ensure_verified, lookup
+from model_quarantine.cache import Allowlist
 from model_quarantine.checker import check_path
 from model_quarantine.config import load_settings
 from model_quarantine.errors import UnverifiedModelError
@@ -39,6 +40,30 @@ def test_api_check_resolves_missing_and_branch_revisions(
     branched = check(model, repo=TRUSTED_REPO, revision="main", settings=settings)
     assert branched.revision == REV
     assert branched.verdict is Verdict.PASS
+
+
+def test_lookup_accepts_offline_approval(iso_env: Path) -> None:
+    model = write_safetensors_model(iso_env / "model", code="x = 1\n")
+    settings = load_settings()
+    result = check_path(
+        model,
+        settings=settings,
+        repo=TRUSTED_REPO,
+        revision=REV,
+        hub=None,
+        offline=True,
+    )
+    assert result.usable is False
+    assert result.origin_verified is False
+    Allowlist(settings.allowlist_path).record_approval(result, "reviewed bundled loader")
+    cached = lookup(model, settings=settings)
+    assert cached is not None
+    assert cached.approved is True
+    assert cached.usable is True
+    verified = ensure_verified(model, settings=settings, inspect_if_missing=False)
+    assert verified.usable is True
+    assert verified.approval is not None
+    assert verified.approval.reason == "reviewed bundled loader"
 
 
 def test_ensure_verified_warn_raises(iso_env: Path) -> None:

@@ -56,24 +56,39 @@ def lookup(path: str | Path, *, settings: Settings | None = None) -> CheckResult
     digest = content_digest(digests)
     policy = trust_digest(load_trust_list(settings.trust_path))
     store = Allowlist(settings.allowlist_path)
+    approval = store.approval_for(digest)
+    lookup_kwargs = dict(
+        base=None,
+        trust_digest=policy,
+        tools=tool_fingerprint(),
+    )
     cached = store.lookup(
         repo,
         revision,
         digest,
         digests,
-        base=None,
-        trust_digest=policy,
-        tools=tool_fingerprint(),
         # An unfinished origin check is not a completed verification.
         require_origin_verified=True,
+        **lookup_kwargs,
     )
+    if cached is None and approval is not None and approval.content_digest == digest:
+        # A recorded approval is bound to these bytes and can satisfy a
+        # cache-only lookup even when the original check was offline.
+        cached = store.lookup(
+            repo,
+            revision,
+            digest,
+            digests,
+            require_origin_verified=False,
+            **lookup_kwargs,
+        )
     if cached is None:
         return None
     return result_from_cache(
         cached,
         path=str(target),
         files=digests,
-        approval=store.approval_for(digest),
+        approval=approval,
     )
 
 
