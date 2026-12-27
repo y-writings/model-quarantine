@@ -80,6 +80,18 @@ def has_directory_symlink(path: Path) -> bool:
     return bool(directory_symlinks(path))
 
 
+def inventory_digest_root(path: Path) -> Path:
+    """Directory that file digests are relative to.
+
+    Inside a Hugging Face snapshot, paths stay relative to the snapshot root
+    so two components with the same filenames do not share a cache identity.
+    """
+    snapshot = hf_snapshot_root(path)
+    if snapshot is not None:
+        return snapshot
+    return path if path.is_dir() else path.parent
+
+
 def hf_snapshot_root(path: Path) -> Path | None:
     """Return the snapshots/<rev> directory that contains path, if any."""
     logical = logical_path(path)

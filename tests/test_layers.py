@@ -521,6 +521,42 @@ def test_nested_snapshot_component_keeps_repo_relative_path(iso_env: Path) -> No
     assert nested_file.verdict is Verdict.PASS
 
 
+def test_snapshot_component_cache_includes_relative_path(iso_env: Path) -> None:
+    snap = _write_hf_snapshot(iso_env)
+    component_a = snap / "component-a"
+    component_a.mkdir()
+    src = write_safetensors_model(iso_env / "component-src")
+    blobs = snap.parent.parent / "blobs"
+    for path in src.iterdir():
+        digest = sha256_file(path)
+        blob = blobs / digest
+        if not blob.exists():
+            blob.write_bytes(path.read_bytes())
+        (component_a / path.name).symlink_to(Path("..") / ".." / ".." / "blobs" / digest)
+
+    settings = load_settings()
+    hub = FakeHub(snap)
+    first = check_path(component_a, settings=settings, hub=hub)
+    assert first.verdict is Verdict.PASS
+    assert first.usable is True
+    assert any(item.path.startswith("component-a/") for item in first.files)
+
+    component_b = snap / "component-b"
+    component_b.mkdir()
+    for path in component_a.iterdir():
+        (component_b / path.name).symlink_to(path.readlink())
+
+    cached = lookup(component_b, settings=settings)
+    assert cached is None
+    second = check_path(component_b, settings=settings, hub=hub)
+    assert second.cache_hit is False
+    assert second.verdict is Verdict.FAIL
+    assert second.usable is False
+    l1 = next(layer for layer in second.layers if layer.layer == "L1")
+    assert l1.verdict is Verdict.FAIL
+    assert any("component-b/" in detail for detail in l1.details)
+
+
 def test_standalone_file_ignores_sibling_directory_symlink(iso_env: Path) -> None:
     model = write_safetensors_model(iso_env / "model")
     weight = model / "model.safetensors"

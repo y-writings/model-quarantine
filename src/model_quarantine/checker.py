@@ -17,6 +17,7 @@ from model_quarantine.hub import HubClient
 from model_quarantine.inventory import (
     directory_symlinks,
     has_directory_symlink,
+    inventory_digest_root,
     iter_files,
     logical_path,
     parse_hf_cache_identity,
@@ -66,8 +67,7 @@ def check_path(
             pass
 
     files_on_disk = iter_files(path)
-    digest_root = path if path.is_dir() else path.parent
-    digests = digest_files(digest_root, files_on_disk)
+    digests = digest_files(inventory_digest_root(path), files_on_disk)
     digest = content_digest(digests)
 
     trusted = load_trust_list(settings.trust_path)

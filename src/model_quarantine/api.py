@@ -12,6 +12,7 @@ from model_quarantine.hashutil import content_digest, digest_files, tool_fingerp
 from model_quarantine.hub import LiveHubClient
 from model_quarantine.inventory import (
     directory_symlinks,
+    inventory_digest_root,
     iter_files,
     logical_path,
     parse_hf_cache_identity,
@@ -58,8 +59,7 @@ def lookup(path: str | Path, *, settings: Settings | None = None) -> CheckResult
         return None
     repo, revision = parse_hf_cache_identity(target)
     files = iter_files(target)
-    digest_root = target if target.is_dir() else target.parent
-    digests = digest_files(digest_root, files)
+    digests = digest_files(inventory_digest_root(target), files)
     digest = content_digest(digests)
     policy = trust_digest(load_trust_list(settings.trust_path))
     store = Allowlist(settings.allowlist_path)
