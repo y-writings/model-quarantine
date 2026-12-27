@@ -48,7 +48,7 @@ def check_path(
     approval = store.approval_for(digest)
 
     if use_cache:
-        cached = store.lookup(repo, revision, digest, digests)
+        cached = store.lookup(repo, revision, digest, digests, base=base)
         if cached is not None:
             result = result_from_cache(cached, path=str(path), files=digests, approval=approval)
             return result
@@ -78,6 +78,7 @@ def check_path(
         path=str(path),
         repo=repo,
         revision=revision,
+        base=base,
         verdict=verdict,
         layers=layers,
         files=digests,

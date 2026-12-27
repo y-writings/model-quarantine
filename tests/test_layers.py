@@ -181,6 +181,29 @@ def test_cache_does_not_reuse_across_revisions(iso_env: Path) -> None:
     assert second.verdict is Verdict.FAIL
 
 
+def test_cache_reruns_when_base_changes(iso_env: Path) -> None:
+    model = write_safetensors_model(iso_env / "model")
+    settings = load_settings()
+    hub = FakeHub(model)
+    first = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert first.verdict is Verdict.PASS
+    assert first.cache_hit is False
+    base = iso_env / "base.jinja"
+    base.write_text(CLEAN_TMPL, encoding="utf-8")
+    second = check_path(
+        model,
+        settings=settings,
+        repo=TRUSTED_REPO,
+        revision=REV,
+        hub=hub,
+        base=str(base),
+    )
+    assert second.cache_hit is False
+    assert second.base == str(base)
+
+
 def test_l2_scans_sidecar_template_when_gguf_present(tmp_path: Path) -> None:
     model = tmp_path / "mixed"
     model.mkdir()

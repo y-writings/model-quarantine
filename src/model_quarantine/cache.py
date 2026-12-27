@@ -44,6 +44,7 @@ class Allowlist:
         revision: str | None,
         digest: str,
         files: list[FileDigest],
+        base: str | None = None,
     ) -> dict[str, Any] | None:
         current = {f.path: f.sha256 for f in files}
 
@@ -56,14 +57,16 @@ class Allowlist:
                 return None
             if entry.get("content_digest") != digest:
                 return None
+            if (entry.get("base") or None) != (base or None):
+                return None
             return entry
 
-        key = cache_key(repo, revision, digest)
+        key = cache_key(repo, revision, digest, base)
         hit = valid(self._data["entries"].get(key))
         if hit:
             return hit
         # Origin-unspecified lookups (plain local path) may reuse a prior
-        # result for the same bytes. An explicit repo or revision must match.
+        # result for the same bytes and the same --base context.
         if repo is None and revision is None:
             for entry in self._data["entries"].values():
                 found = valid(entry)
@@ -83,10 +86,11 @@ class Allowlist:
         )
 
     def store_result(self, result: CheckResult) -> None:
-        key = cache_key(result.repo, result.revision, result.content_digest)
+        key = cache_key(result.repo, result.revision, result.content_digest, result.base)
         self._data["entries"][key] = {
             "repo": result.repo,
             "revision": result.revision,
+            "base": result.base,
             "path": result.path,
             "content_digest": result.content_digest,
             "files": {f.path: f.sha256 for f in result.files},
@@ -137,6 +141,7 @@ def result_from_cache(
         path=path,
         repo=entry.get("repo"),
         revision=entry.get("revision"),
+        base=entry.get("base"),
         verdict=verdict,
         layers=layers,
         files=files,

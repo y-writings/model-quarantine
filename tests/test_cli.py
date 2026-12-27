@@ -172,6 +172,22 @@ def test_pull_malicious_template_stays_quarantined(
     assert l2["verdict"] == "FAIL"
 
 
+def test_scan_fail_outranks_warn(iso_env: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    root = iso_env / "models"
+    write_safetensors_model(root / "warn-model", code="x = 1\n")
+    fail_dir = root / "fail-model"
+    fail_dir.mkdir()
+    (fail_dir / "pytorch_model.bin").write_bytes(pickle.dumps(_Evil()))
+    hub = FakeHub(root / "warn-model")
+    monkeypatch.setattr("model_quarantine.cli.LiveHubClient", lambda token=None: hub)
+    code = main(["scan", str(root), "--json", "--offline", "--non-interactive"])
+    assert code == EXIT_FAIL
+    payload = json.loads(capsys.readouterr().out)
+    verdicts = {item["verdict"] for item in payload["results"]}
+    assert "FAIL" in verdicts
+    assert "WARN" in verdicts
+
+
 def test_scan_directory(iso_env: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     root = iso_env / "models"
     write_safetensors_model(root / "one")

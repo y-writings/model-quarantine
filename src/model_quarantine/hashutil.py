@@ -59,5 +59,10 @@ def content_digest(files: list[FileDigest]) -> str:
     return hasher.hexdigest()
 
 
-def cache_key(repo: str | None, revision: str | None, digest: str) -> str:
-    return f"{repo or '-'}@{revision or '-'}#{digest}"
+def cache_key(
+    repo: str | None,
+    revision: str | None,
+    digest: str,
+    base: str | None = None,
+) -> str:
+    return f"{repo or '-'}@{revision or '-'}#{digest}#{base or '-'}"

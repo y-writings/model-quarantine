@@ -24,6 +24,25 @@ EXIT_UNCHECKED = 3
 EXIT_ERROR = 4
 
 
+def aggregate_exit_code(results: list["CheckResult"]) -> int:
+    """Worst unapproved verdict wins. Numeric exit codes are not severity order."""
+    if not results:
+        return EXIT_UNCHECKED
+    worst_code = EXIT_PASS
+    severity = {
+        EXIT_PASS: 0,
+        EXIT_UNCHECKED: 1,
+        EXIT_WARN: 2,
+        EXIT_FAIL: 3,
+        EXIT_ERROR: 4,
+    }
+    for result in results:
+        code = result.exit_code()
+        if severity[code] > severity[worst_code]:
+            worst_code = code
+    return worst_code
+
+
 def worse(a: Verdict, b: Verdict) -> Verdict:
     order = {
         Verdict.PASS: 0,
@@ -87,6 +106,7 @@ class CheckResult:
     quarantine_path: str | None = None
     checker_version: str = __version__
     notes: list[str] = field(default_factory=list)
+    base: str | None = None
 
     def exit_code(self) -> int:
         if self.usable:
@@ -104,6 +124,7 @@ class CheckResult:
             "path": self.path,
             "repo": self.repo,
             "revision": self.revision,
+            "base": self.base,
             "verdict": self.verdict.value,
             "usable": self.usable,
             "approved": self.approved,

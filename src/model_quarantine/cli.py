@@ -14,7 +14,16 @@ from model_quarantine.config import load_settings
 from model_quarantine.errors import ModelQuarantineError
 from model_quarantine.hub import LiveHubClient, looks_like_repo_spec, parse_repo_rev
 from model_quarantine.inventory import find_model_roots, parse_hf_cache_identity
-from model_quarantine.models import EXIT_ERROR, EXIT_FAIL, EXIT_PASS, EXIT_UNCHECKED, EXIT_WARN, CheckResult, Verdict
+from model_quarantine.models import (
+    EXIT_ERROR,
+    EXIT_FAIL,
+    EXIT_PASS,
+    EXIT_UNCHECKED,
+    EXIT_WARN,
+    CheckResult,
+    Verdict,
+    aggregate_exit_code,
+)
 from model_quarantine.names import CLI_NAME
 from model_quarantine.place import (
     default_dest,
@@ -223,7 +232,6 @@ def cmd_scan(args: argparse.Namespace) -> int:
             sys.stdout.write(f"モデルが見つからない: {args.directory}\n")
         return EXIT_UNCHECKED
     results: list[CheckResult] = []
-    worst = EXIT_PASS
     for root in roots:
         repo, rev = parse_hf_cache_identity(root)
         if hub is not None and repo and (not rev or len(str(rev)) != 40):
@@ -245,11 +253,10 @@ def cmd_scan(args: argparse.Namespace) -> int:
             result = _maybe_prompt(result, args, settings)
             print_report(result)
         results.append(result)
-        worst = max(worst, result.exit_code())
     if args.json:
         json.dump({"results": [r.to_dict() for r in results]}, sys.stdout, indent=2, ensure_ascii=False)
         sys.stdout.write("\n")
-    return worst
+    return aggregate_exit_code(results)
 
 
 def cmd_approve(args: argparse.Namespace) -> int:

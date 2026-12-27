@@ -46,7 +46,7 @@ def lookup(path: str | Path, *, settings: Settings | None = None) -> CheckResult
     digests = digest_files(digest_root, files)
     digest = content_digest(digests)
     store = Allowlist(settings.allowlist_path)
-    cached = store.lookup(repo, revision, digest, digests)
+    cached = store.lookup(repo, revision, digest, digests, base=None)
     if cached is None:
         return None
     from model_quarantine.cache import result_from_cache
