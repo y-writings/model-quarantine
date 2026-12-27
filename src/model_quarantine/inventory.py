@@ -165,8 +165,22 @@ def find_model_roots(root: Path) -> list[Path]:
         if not snapshots.parent.name.startswith("models--"):
             continue
         for snap in sorted(snapshots.iterdir()):
-            if snap.is_dir() and not snap.is_symlink() and looks_like_model_dir(snap):
+            if not snap.is_dir() or snap.is_symlink():
+                continue
+            if looks_like_model_dir(snap):
                 add(snap)
+                continue
+            # Diffusers-style snapshots keep components in subdirectories and
+            # have no root-level weights. Search those components before the
+            # ordinary pass skips every path under snapshots/.
+            for dirpath in sorted(p for p in snap.rglob("*") if p.is_dir()):
+                if dirpath.is_symlink():
+                    continue
+                rel = dirpath.relative_to(snap)
+                if any(part in SKIP_DIR_NAMES for part in rel.parts):
+                    continue
+                if looks_like_model_dir(dirpath):
+                    add(dirpath)
 
     for dirpath in sorted(p for p in root.rglob("*") if p.is_dir()):
         rel = dirpath.relative_to(root)

@@ -19,7 +19,14 @@ from model_quarantine.layers.l2_template import check_l2
 from model_quarantine.layers.l3_code import check_l3
 from model_quarantine.models import Verdict
 from model_quarantine.trust import load_trust_list
-from tests.conftest import REV, TRUSTED_REPO, UNTRUSTED_REPO, FakeHub, write_safetensors_model
+from tests.conftest import (
+    REV,
+    TRUSTED_REPO,
+    UNTRUSTED_REPO,
+    FakeHub,
+    minimal_safetensors_bytes,
+    write_safetensors_model,
+)
 
 CLEAN_TMPL = "{% for m in messages %}{{ m.role }}: {{ m.content }}{% endfor %}"
 MALICIOUS_TMPL = "{{ ''.__class__.__subclasses__() }}"
@@ -708,6 +715,22 @@ def test_find_model_roots_scans_repo_cache_directory(iso_env: Path) -> None:
     nested_snap = _write_repo_cache(nested_repo)
     nested = {path.resolve() for path in find_model_roots(nested_root)}
     assert nested_snap.resolve() in nested
+
+
+def test_find_model_roots_finds_nested_snapshot_components(iso_env: Path) -> None:
+    hub = iso_env / "hub"
+    repo_dir = hub / "models--stabilityai--tiny-diffusion"
+    snap = repo_dir / "snapshots" / REV
+    unet = snap / "unet"
+    unet.mkdir(parents=True)
+    (snap / "model_index.json").write_text("{}", encoding="utf-8")
+    (unet / "config.json").write_text("{}", encoding="utf-8")
+    (unet / "diffusion_pytorch_model.safetensors").write_bytes(minimal_safetensors_bytes())
+    found = {path.resolve() for path in find_model_roots(hub)}
+    assert unet.resolve() in found
+    assert snap.resolve() not in found
+    from_snap = {path.resolve() for path in find_model_roots(snap)}
+    assert unet.resolve() in from_snap
 
 
 def test_find_model_roots_keeps_snapshots_and_sibling_dirs(iso_env: Path) -> None:
