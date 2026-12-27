@@ -82,6 +82,23 @@ def tool_fingerprint(versions: dict[str, str] | None = None) -> str:
     return ",".join(f"{name}={versions[name]}" for name in sorted(versions))
 
 
+def remote_base_spec(base: str | None) -> tuple[str, str | None] | None:
+    """Return (repo, revision) when --base names a remote repository."""
+    if not base:
+        return None
+    path = Path(base).expanduser()
+    if path.exists():
+        return None
+    if base.count("/") != 1 or " " in base:
+        return None
+    if "@" in base:
+        repo, rev = base.rsplit("@", 1)
+        if repo and rev:
+            return repo, rev
+        return None
+    return base, None
+
+
 def local_base_digest(base: str | None) -> str | None:
     """Content digest of a local --base file or directory. Repo ids have no local digest."""
     if not base:

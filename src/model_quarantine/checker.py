@@ -10,6 +10,7 @@ from model_quarantine.hashutil import (
     content_digest,
     digest_files,
     local_base_digest,
+    remote_base_spec,
     tool_fingerprint,
     tool_versions,
 )
@@ -76,6 +77,16 @@ def check_path(
     tools = tool_fingerprint(versions)
     online = _can_verify_origin(repo=repo, hub=hub, offline=offline)
     base_digest = local_base_digest(base)
+    compare_base = base
+    remote = remote_base_spec(base)
+    if remote is not None and hub is not None and not offline:
+        try:
+            pinned = hub.resolve_revision(remote[0], remote[1])
+        except Exception:
+            pinned = None
+        if pinned:
+            base_digest = pinned
+            compare_base = f"{remote[0]}@{pinned}"
 
     store = allowlist or Allowlist(settings.allowlist_path)
     approval = store.approval_for(digest)
@@ -111,7 +122,7 @@ def check_path(
             trusted=trusted,
             offline=offline,
         ),
-        check_l2(path, base=base),
+        check_l2(path, base=compare_base, offline=offline),
         check_l3(path),
     ]
     verdict = combine_verdict(layers)

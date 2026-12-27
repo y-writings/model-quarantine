@@ -8,7 +8,12 @@ from model_quarantine.cache import Allowlist, result_from_cache
 from model_quarantine.checker import check_path
 from model_quarantine.config import Settings, load_settings
 from model_quarantine.errors import UnverifiedModelError
-from model_quarantine.hashutil import content_digest, digest_files, tool_fingerprint
+from model_quarantine.hashutil import (
+    content_digest,
+    digest_files,
+    remote_base_spec,
+    tool_fingerprint,
+)
 from model_quarantine.hub import LiveHubClient
 from model_quarantine.inventory import (
     directory_symlinks,
@@ -90,6 +95,10 @@ def lookup(path: str | Path, *, settings: Settings | None = None) -> CheckResult
             **lookup_kwargs,
         )
     if cached is None:
+        return None
+    # A remote --base is mutable unless this lookup can re-resolve it.
+    # Cache-only callers must recheck rather than reuse that comparison.
+    if remote_base_spec(cached.get("base")) is not None:
         return None
     return result_from_cache(
         cached,

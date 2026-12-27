@@ -5,6 +5,8 @@ import os
 import pickle
 from pathlib import Path
 
+import pytest
+
 from gguf_radar.cdr import build_test_gguf
 
 from model_quarantine.api import lookup
@@ -648,6 +650,77 @@ def test_empty_trusted_replacement_revokes_every_publisher(iso_env: Path) -> Non
     assert "信頼リスト外" in next(
         layer.reason for layer in second.layers if layer.layer == "L1"
     )
+
+
+def test_offline_remote_base_does_not_contact_hub(
+    iso_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = iso_env / "gguf-model"
+    model.mkdir()
+    build_test_gguf(model / "model.gguf", chat_template=CLEAN_TMPL)
+    settings = load_settings()
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("offline remote base comparison contacted the Hub")
+
+    monkeypatch.setattr("gguf_radar.compare_template.make_hub_client", boom)
+    monkeypatch.setattr("gguf_radar.compare_template.compare_target", boom)
+    result = check_path(
+        model,
+        settings=settings,
+        repo=TRUSTED_REPO,
+        revision=REV,
+        hub=None,
+        base="LiquidAI/base-model",
+        offline=True,
+    )
+    l2 = next(layer for layer in result.layers if layer.layer == "L2")
+    assert l2.verdict is Verdict.WARN
+    assert any("offline" in detail for detail in l2.details)
+
+    local = iso_env / "base.jinja"
+    local.write_text(CLEAN_TMPL, encoding="utf-8")
+    local_result = check_l2(model, base=str(local), offline=True)
+    assert local_result.verdict is Verdict.PASS
+
+
+def test_remote_base_cache_tracks_resolved_revision(iso_env: Path) -> None:
+    model = iso_env / "gguf-model"
+    model.mkdir()
+    build_test_gguf(model / "model.gguf", chat_template=CLEAN_TMPL)
+    settings = load_settings()
+    hub = FakeHub(model)
+    first = check_path(
+        model,
+        settings=settings,
+        repo=TRUSTED_REPO,
+        revision=REV,
+        hub=hub,
+        base="LiquidAI/base-model",
+    )
+    assert first.cache_hit is False
+    assert first.base_digest == REV
+    second = check_path(
+        model,
+        settings=settings,
+        repo=TRUSTED_REPO,
+        revision=REV,
+        hub=hub,
+        base="LiquidAI/base-model",
+    )
+    assert second.cache_hit is True
+    hub.revision = "b" * 40
+    third = check_path(
+        model,
+        settings=settings,
+        repo=TRUSTED_REPO,
+        revision=REV,
+        hub=hub,
+        base="LiquidAI/base-model",
+    )
+    assert third.cache_hit is False
+    assert third.base_digest == "b" * 40
+    assert lookup(model, settings=settings) is None
 
 
 def test_cache_invalidates_when_local_base_contents_change(iso_env: Path) -> None:

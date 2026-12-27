@@ -115,7 +115,8 @@ def _base_templates(base: str) -> tuple[dict[str, str] | None, str | None]:
 
     try:
         choice = parse_base_option(base)
-        templates, _origin = load_base_templates(choice, make_hub_client())
+        hub = None if choice.local_path else make_hub_client()
+        templates, _origin = load_base_templates(choice, hub)
     except (CompareError, OSError, ValueError) as exc:
         return None, str(exc)
     return templates, None
@@ -140,9 +141,33 @@ def _compare_sidecar(path: Path, base: str) -> tuple[Verdict, list[str]]:
     return Verdict.PASS, [f"{path.name}: 元モデルと template 差分なし"]
 
 
+def _compare_local_gguf(target: Path, base: str) -> tuple[Verdict, list[str]]:
+    from gguf_radar.compare_template import (
+        read_target_metadata_local,
+        templates_from_gguf_metadata,
+    )
+
+    try:
+        local = templates_from_gguf_metadata(read_target_metadata_local(target))
+    except (OSError, ValueError) as exc:
+        return Verdict.WARN, [f"{target.name}: compare-template error: {exc}"]
+    remote, error = _base_templates(base)
+    if remote is None:
+        return Verdict.WARN, [f"{target.name}: compare-template error: {error}"]
+    expected = remote.get("default") or next(iter(remote.values()), None)
+    actual = local.get("default") or next(iter(local.values()), None)
+    if actual is None or expected is None:
+        return Verdict.WARN, [f"{target.name}: chat template を読めない"]
+    if _normalize_template(actual) != _normalize_template(expected):
+        return Verdict.WARN, [f"{target.name}: 元モデルと template 差分あり"]
+    return Verdict.PASS, [f"{target.name}: 元モデルと template 差分なし"]
+
+
 def _compare_base(target: Path, base: str) -> tuple[Verdict, list[str]]:
     from gguf_radar.compare_template import compare_target, make_hub_client
 
+    if Path(base).expanduser().is_file():
+        return _compare_local_gguf(target, base)
     hub = make_hub_client()
     result = compare_target(str(target), base, hub)
     details: list[str] = []
@@ -160,7 +185,12 @@ def _compare_base(target: Path, base: str) -> tuple[Verdict, list[str]]:
     return Verdict.WARN, details or [f"compare-template {result.result}"]
 
 
-def check_l2(root: Path, *, base: str | None = None) -> LayerResult:
+def _remote_base(base: str) -> bool:
+    path = Path(base).expanduser()
+    return not path.exists()
+
+
+def check_l2(root: Path, *, base: str | None = None, offline: bool = False) -> LayerResult:
     ggufs = _gguf_files(root)
     templates = _template_files(root)
     details: list[str] = []
@@ -198,7 +228,15 @@ def check_l2(root: Path, *, base: str | None = None) -> LayerResult:
         if not targets and root.is_file():
             targets.append((root, True))
         compared_ok = True
+        remote_unavailable = offline and _remote_base(base)
+        if remote_unavailable:
+            verdict = Verdict.WARN if verdict is not Verdict.FAIL else verdict
+            compared_ok = False
+            reasons.append("オフラインのため元モデルとの比較ができない")
+            details.append(f"offline: remote base comparison unavailable ({base})")
         for target, is_gguf in targets:
+            if remote_unavailable:
+                break
             mapped, diff_details = (
                 _compare_base(target, base) if is_gguf else _compare_sidecar(target, base)
             )
