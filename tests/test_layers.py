@@ -161,3 +161,30 @@ def test_full_pass_cached(iso_env: Path) -> None:
     )
     assert third.cache_hit is False
     assert third.verdict is Verdict.FAIL  # hash no longer matches Hub
+
+
+def test_cache_does_not_reuse_across_revisions(iso_env: Path) -> None:
+    model = write_safetensors_model(iso_env / "model")
+    settings = load_settings()
+    hub = FakeHub(model)
+    first = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert first.verdict is Verdict.PASS
+    other_rev = "b" * 40
+    hub.mismatch = True
+    second = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=other_rev, hub=hub
+    )
+    assert second.cache_hit is False
+    assert second.revision == other_rev
+    assert second.verdict is Verdict.FAIL
+
+
+def test_l2_scans_sidecar_template_when_gguf_present(tmp_path: Path) -> None:
+    model = tmp_path / "mixed"
+    model.mkdir()
+    build_test_gguf(model / "model.gguf", chat_template=CLEAN_TMPL)
+    (model / "chat_template.jinja").write_text(MALICIOUS_TMPL, encoding="utf-8")
+    result = check_l2(model)
+    assert result.verdict is Verdict.FAIL

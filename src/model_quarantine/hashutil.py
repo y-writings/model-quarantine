@@ -10,6 +10,12 @@ from model_quarantine.models import FileDigest
 CHUNK = 1024 * 1024
 
 
+def read_prefix(path: Path, size: int) -> bytes:
+    """Read at most `size` bytes. Never loads a multi-gigabyte weight file."""
+    with path.open("rb") as fh:
+        return fh.read(size)
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as fh:

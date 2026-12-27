@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from model_quarantine.hashutil import read_prefix
 from model_quarantine.inventory import TEMPLATE_NAMES, iter_files
 from model_quarantine.models import LayerResult, Verdict
 
@@ -15,7 +16,7 @@ def _gguf_files(root: Path) -> list[Path]:
     out = []
     for path in files:
         try:
-            magic = path.read_bytes()[:4]
+            magic = read_prefix(path, 4)
         except OSError:
             continue
         if magic == b"GGUF" or path.suffix.lower() == ".gguf":
@@ -130,16 +131,15 @@ def check_l2(root: Path, *, base: str | None = None) -> LayerResult:
         else:
             reasons.append(f"{path.name}: gguf-radar {radar}")
 
-    if not ggufs:
-        for path in templates:
-            mapped, file_details = _scan_template_file(path)
-            details.extend(file_details)
-            if mapped is Verdict.FAIL:
-                verdict = Verdict.FAIL
-                reasons.append(f"{path.name}: MALICIOUS または要確認")
-            elif mapped is Verdict.WARN and verdict is not Verdict.FAIL:
-                verdict = Verdict.WARN
-                reasons.append(f"{path.name}: SUSPICIOUS")
+    for path in templates:
+        mapped, file_details = _scan_template_file(path)
+        details.extend(file_details)
+        if mapped is Verdict.FAIL:
+            verdict = Verdict.FAIL
+            reasons.append(f"{path.name}: MALICIOUS または要確認")
+        elif mapped is Verdict.WARN and verdict is not Verdict.FAIL:
+            verdict = Verdict.WARN
+            reasons.append(f"{path.name}: SUSPICIOUS")
 
     if base:
         target = ggufs[0] if ggufs else root

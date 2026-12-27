@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from model_quarantine.hashutil import read_prefix
 from model_quarantine.inventory import PICKLE_SUFFIXES, iter_files
 from model_quarantine.models import LayerResult, Verdict
 
@@ -15,7 +16,7 @@ def _looks_like_pickle(path: Path) -> bool:
     if path.suffix.lower() in PICKLE_SUFFIXES:
         return True
     try:
-        head = path.read_bytes()[:2]
+        head = read_prefix(path, 2)
     except OSError:
         return False
     # Protocol 2+ pickle starts with 0x80; zip-based torch archives start with PK.
@@ -54,7 +55,7 @@ def check_l0(root: Path) -> LayerResult:
     ggufs = []
     for path in files:
         try:
-            magic = path.read_bytes()[:4]
+            magic = read_prefix(path, 4)
         except OSError:
             continue
         if magic == GGUF_MAGIC or path.suffix.lower() == ".gguf":

@@ -62,11 +62,13 @@ class Allowlist:
         hit = valid(self._data["entries"].get(key))
         if hit:
             return hit
-        # Same bytes checked earlier under a known repo still count as a cache hit.
-        for entry in self._data["entries"].values():
-            found = valid(entry)
-            if found:
-                return found
+        # Origin-unspecified lookups (plain local path) may reuse a prior
+        # result for the same bytes. An explicit repo or revision must match.
+        if repo is None and revision is None:
+            for entry in self._data["entries"].values():
+                found = valid(entry)
+                if found:
+                    return found
         return None
 
     def approval_for(self, digest: str) -> Approval | None:
