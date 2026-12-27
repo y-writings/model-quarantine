@@ -160,6 +160,21 @@ def test_l2_warn_suspicious_template(tmp_path: Path) -> None:
     assert result.verdict is Verdict.WARN
 
 
+def test_l2_scans_standalone_jinja_file(tmp_path: Path) -> None:
+    path = tmp_path / "custom.jinja"
+    path.write_text(MALICIOUS_TMPL, encoding="utf-8")
+    result = check_l2(path)
+    assert result.verdict is not Verdict.PASS
+    assert "chat template なし" not in result.reason
+    assert any("custom.jinja" in detail for detail in result.details)
+
+    base = tmp_path / "base.jinja"
+    base.write_text(CLEAN_TMPL, encoding="utf-8")
+    compared = check_l2(path, base=str(base))
+    assert compared.verdict is not Verdict.PASS
+    assert any("差分" in detail or "compare-template" in detail for detail in compared.details)
+
+
 def test_l2_fail_malicious_gguf_template(tmp_path: Path) -> None:
     path = build_test_gguf(tmp_path / "bad.gguf", chat_template=MALICIOUS_TMPL)
     result = check_l2(path)

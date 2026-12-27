@@ -27,7 +27,9 @@ def _gguf_files(root: Path) -> list[Path]:
 
 def _template_files(root: Path) -> list[Path]:
     if root.is_file():
-        return [root] if root.name in TEMPLATE_NAMES else []
+        if root.name in TEMPLATE_NAMES or root.suffix.lower() == ".jinja":
+            return [root]
+        return []
     found = []
     for path in iter_files(root):
         if path.name in TEMPLATE_NAMES or path.suffix.lower() == ".jinja":
