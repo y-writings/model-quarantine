@@ -204,6 +204,34 @@ def test_approve_warn_places_and_records_reason(iso_env: Path) -> None:
     assert (dest / "config.json").is_file()
 
 
+def test_approve_places_at_pull_time_destination(
+    iso_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hub = FakeHub(default_files())
+    work = iso_env / "work"
+    other = iso_env / "other"
+    work.mkdir()
+    other.mkdir()
+    monkeypatch.chdir(work)
+    result = pull(
+        f"{UNTRUSTED_REPO}@{REV}",
+        dest=Path("models/example"),
+        settings=_settings(iso_env),
+        hub=hub,
+    )
+    assert result.verdict is Verdict.WARN
+    assert result.dest == str((work / "models" / "example").resolve())
+    monkeypatch.chdir(other)
+    approved = approve(
+        result.quarantine_id,
+        reason="publisher reviewed",
+        settings=_settings(iso_env),
+    )
+    assert approved.placed_at == str((work / "models" / "example").resolve())
+    assert (work / "models" / "example" / "config.json").is_file()
+    assert not (other / "models" / "example").exists()
+
+
 def test_fail_cannot_be_approved(iso_env: Path) -> None:
     hub = FakeHub(default_files(**{"weights.bin": b"pickle"}))
     result, dest = _pull(iso_env, hub)

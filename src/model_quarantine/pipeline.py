@@ -23,7 +23,7 @@ from model_quarantine.models import (
     Verdict,
     combine_verdict,
 )
-from model_quarantine.place import assert_dest_ready, place_tree
+from model_quarantine.place import assert_dest_ready, place_tree, resolved
 from model_quarantine.trust import load_trust_list
 
 META_NAME = "meta.json"
@@ -155,6 +155,7 @@ def pull(
     hub: HubClient,
 ) -> CheckResult:
     repo, requested = parse_pull_target(spec)
+    dest = resolved(dest)
     assert_dest_ready(dest, settings.quarantine_dir)
     if requested is None:
         revision = normalize_revision(hub.resolve_revision(repo, None))
