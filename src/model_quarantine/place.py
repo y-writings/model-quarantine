@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import uuid
 from pathlib import Path
 
 from model_quarantine.config import Settings
 from model_quarantine.errors import ModelQuarantineError
-from model_quarantine.inventory import SKIP_DIR_NAMES, directory_symlinks
+from model_quarantine.hashutil import sha256_file
+from model_quarantine.inventory import SKIP_DIR_NAMES, directory_symlinks, iter_files
 from model_quarantine.models import CheckResult
 
 META_NAME = ".mq-meta.json"
@@ -86,6 +88,27 @@ def _copy_verified_tree(source: Path, dest: Path) -> None:
             shutil.copy2(src_file, target_dir / name, follow_symlinks=True)
 
 
+def _inventory_hashes(root: Path) -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    for path in iter_files(root):
+        rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else path.name
+        hashes[rel] = sha256_file(path)
+    return hashes
+
+
+def _verify_staging(result: CheckResult, staging: Path) -> None:
+    if staging.is_dir() and directory_symlinks(staging):
+        raise ModelQuarantineError(
+            f"staged model contains directory symlinks: {staging}"
+        )
+    current = _inventory_hashes(staging)
+    expected = {item.path: item.sha256 for item in result.files}
+    if current != expected:
+        raise ModelQuarantineError(
+            "staged model does not match the checked inventory"
+        )
+
+
 def place_if_usable(result: CheckResult, source: Path, dest: Path) -> Path | None:
     if not result.usable:
         return None
@@ -95,9 +118,17 @@ def place_if_usable(result: CheckResult, source: Path, dest: Path) -> Path | Non
             f"refusing to place a model with directory symlinks: {source}"
         )
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists():
-        shutil.rmtree(dest)
-    _copy_verified_tree(source, dest)
+    staging = dest.parent / f".{dest.name}.staging-{uuid.uuid4().hex}"
+    try:
+        _copy_verified_tree(source, staging)
+        _verify_staging(result, staging)
+        if dest.exists():
+            shutil.rmtree(dest)
+        staging.replace(dest)
+    except Exception:
+        if staging.exists():
+            shutil.rmtree(staging)
+        raise
     return dest
 
 

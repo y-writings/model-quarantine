@@ -159,6 +159,25 @@ def test_place_rejects_destination_that_overlaps_source(iso_env: Path) -> None:
     assert not nested.exists()
 
 
+def test_place_rejects_contents_changed_after_check(iso_env: Path) -> None:
+    source = write_safetensors_model(iso_env / "slot")
+    settings = load_settings()
+    hub = FakeHub(source)
+    result = check_path(
+        source, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert result.usable
+    (source / "modeling_late.py").write_text("x = 1\n", encoding="utf-8")
+    dest = iso_env / "placed"
+    dest.mkdir()
+    (dest / "previous.txt").write_text("keep", encoding="utf-8")
+    with pytest.raises(ModelQuarantineError, match="checked inventory"):
+        place_if_usable(result, source, dest)
+    assert (dest / "previous.txt").read_text(encoding="utf-8") == "keep"
+    assert not (dest / "modeling_late.py").exists()
+    assert not any(dest.parent.glob(".placed.staging-*"))
+
+
 def test_place_does_not_copy_directory_symlink_contents(iso_env: Path) -> None:
     source = write_safetensors_model(iso_env / "slot")
     hidden = iso_env / "hidden"
