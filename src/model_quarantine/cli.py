@@ -13,7 +13,12 @@ from model_quarantine.checker import check_path
 from model_quarantine.config import load_settings
 from model_quarantine.errors import ModelQuarantineError
 from model_quarantine.hub import LiveHubClient, looks_like_repo_spec, parse_repo_rev
-from model_quarantine.inventory import find_model_roots, logical_path, parse_hf_cache_identity
+from model_quarantine.inventory import (
+    find_model_roots,
+    has_directory_symlink,
+    logical_path,
+    parse_hf_cache_identity,
+)
 from model_quarantine.models import (
     EXIT_ERROR,
     EXIT_FAIL,
@@ -127,7 +132,7 @@ def _maybe_prompt(result: CheckResult, args: argparse.Namespace, settings) -> Ch
     approval = store.record_approval(result, reason)
     result.approved = True
     result.approval = approval
-    result.usable = True
+    result.usable = not has_directory_symlink(logical_path(Path(result.path)))
     return result
 
 
@@ -286,9 +291,9 @@ def cmd_approve(args: argparse.Namespace) -> int:
     approval = store.record_approval(result, reason)
     result.approved = True
     result.approval = approval
-    result.usable = True
+    result.usable = not has_directory_symlink(path)
     _emit(result, args.json)
-    return EXIT_PASS
+    return result.exit_code()
 
 
 def main(argv: list[str] | None = None) -> int:

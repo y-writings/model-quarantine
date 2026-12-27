@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from model_quarantine.hashutil import cache_key, tool_fingerprint, tool_versions
+from model_quarantine.inventory import has_directory_symlink
 from model_quarantine.models import Approval, CheckResult, FileDigest, LayerResult, Verdict
 from model_quarantine.version import __version__
 
@@ -239,7 +240,7 @@ def result_from_cache(
     ]
     verdict = Verdict(entry["verdict"])
     approved = approval is not None and approval.content_digest == entry["content_digest"]
-    usable = verdict is Verdict.PASS or approved
+    usable = (verdict is Verdict.PASS or approved) and not has_directory_symlink(Path(path))
     return CheckResult(
         path=path,
         repo=entry.get("repo"),

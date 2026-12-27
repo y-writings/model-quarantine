@@ -73,6 +73,11 @@ def directory_symlinks(root: Path) -> list[Path]:
     return links
 
 
+def has_directory_symlink(path: Path) -> bool:
+    target = path if path.is_dir() else path.parent
+    return bool(directory_symlinks(target))
+
+
 def iter_files(root: Path) -> list[Path]:
     if root.is_file():
         return [root]
@@ -116,11 +121,28 @@ def find_model_roots(root: Path) -> list[Path]:
         found.append(candidate)
 
     # Hugging Face cache layout: models--org--name/snapshots/<rev>/
-    for snapshots in root.glob("models--*/snapshots"):
-        if snapshots.is_dir():
-            for snap in sorted(snapshots.iterdir()):
-                if snap.is_dir() and looks_like_model_dir(snap):
-                    add(snap)
+    # The scanned root may itself be the repo cache directory, or that
+    # directory may sit below the scanned root.
+    snapshot_dirs: list[Path] = []
+    if (root / "snapshots").is_dir() and not (root / "snapshots").is_symlink():
+        snapshot_dirs.append(root / "snapshots")
+    for snapshots in root.rglob("snapshots"):
+        if not snapshots.is_dir() or snapshots.is_symlink():
+            continue
+        if is_skipped(snapshots.relative_to(root)):
+            continue
+        snapshot_dirs.append(snapshots)
+    seen_snapshots: set[Path] = set()
+    for snapshots in snapshot_dirs:
+        resolved = snapshots.resolve()
+        if resolved in seen_snapshots:
+            continue
+        seen_snapshots.add(resolved)
+        if not snapshots.parent.name.startswith("models--"):
+            continue
+        for snap in sorted(snapshots.iterdir()):
+            if snap.is_dir() and not snap.is_symlink() and looks_like_model_dir(snap):
+                add(snap)
 
     for dirpath in sorted(p for p in root.rglob("*") if p.is_dir()):
         rel = dirpath.relative_to(root)

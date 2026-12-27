@@ -66,6 +66,34 @@ def test_lookup_accepts_offline_approval(iso_env: Path) -> None:
     assert verified.approval.reason == "reviewed bundled loader"
 
 
+def test_directory_symlink_blocks_prior_approval(iso_env: Path) -> None:
+    model = write_safetensors_model(iso_env / "model", code="x = 1\n")
+    settings = load_settings()
+    hub = FakeHub(model)
+    result = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert result.verdict is Verdict.WARN
+    Allowlist(settings.allowlist_path).record_approval(result, "reviewed bundled loader")
+    approved = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert approved.usable is True
+
+    hidden = iso_env / "hidden"
+    hidden.mkdir()
+    (hidden / "modeling_hidden.py").write_text("x = 1\n", encoding="utf-8")
+    (model / "linked").symlink_to(hidden, target_is_directory=True)
+
+    rechecked = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert rechecked.verdict is Verdict.FAIL
+    assert rechecked.usable is False
+    with pytest.raises(UnverifiedModelError):
+        ensure_verified(model, settings=settings)
+
+
 def test_ensure_verified_warn_raises(iso_env: Path) -> None:
     model = write_safetensors_model(iso_env / "model", code="x=1\n")
     settings = load_settings()

@@ -16,6 +16,7 @@ from model_quarantine.hashutil import (
 from model_quarantine.hub import HubClient
 from model_quarantine.inventory import (
     directory_symlinks,
+    has_directory_symlink,
     iter_files,
     logical_path,
     parse_hf_cache_identity,
@@ -115,7 +116,8 @@ def check_path(
     ]
     verdict = combine_verdict(layers)
     approved = approval is not None
-    usable = verdict is Verdict.PASS or approved
+    # A file-digest approval does not cover a later directory symlink.
+    usable = (verdict is Verdict.PASS or approved) and not has_directory_symlink(path)
     notes = [
         "チェックを通っても重みに埋め込まれたバックドアが無いことは証明できない。",
         "ハッシュ照合は HF 上のファイルと同一であることだけを示す。",

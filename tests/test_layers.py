@@ -588,6 +588,31 @@ def test_cache_invalidates_when_local_base_contents_change(iso_env: Path) -> Non
     assert l2.verdict is Verdict.WARN
 
 
+def _write_repo_cache(repo_dir: Path) -> Path:
+    src = write_safetensors_model(repo_dir.parent / f"{repo_dir.name}-src")
+    blobs = repo_dir / "blobs"
+    snap = repo_dir / "snapshots" / REV
+    blobs.mkdir(parents=True)
+    snap.mkdir(parents=True)
+    for path in src.iterdir():
+        digest = sha256_file(path)
+        (blobs / digest).write_bytes(path.read_bytes())
+        (snap / path.name).symlink_to(Path("..") / ".." / "blobs" / digest)
+    return snap
+
+
+def test_find_model_roots_scans_repo_cache_directory(iso_env: Path) -> None:
+    repo_dir = iso_env / "hub" / "models--LiquidAI--tiny-demo"
+    snap = _write_repo_cache(repo_dir)
+    direct = {path.resolve() for path in find_model_roots(repo_dir)}
+    assert snap.resolve() in direct
+    nested_root = iso_env / "cache-root"
+    nested_repo = nested_root / "hub" / "models--LiquidAI--tiny-demo"
+    nested_snap = _write_repo_cache(nested_repo)
+    nested = {path.resolve() for path in find_model_roots(nested_root)}
+    assert nested_snap.resolve() in nested
+
+
 def test_find_model_roots_keeps_snapshots_and_sibling_dirs(iso_env: Path) -> None:
     root = iso_env / "mixed-scan"
     src = write_safetensors_model(root / "src")
