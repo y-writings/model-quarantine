@@ -1,0 +1,5 @@
+gguf-radar==0.2.8
+huggingface-hub>=0.27
+
+[dev]
+pytest>=8
