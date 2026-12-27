@@ -9,6 +9,8 @@ from pathlib import Path
 from model_quarantine.inventory import iter_files
 from model_quarantine.models import LayerResult, Verdict
 
+CONFIG_NAMES = {"config.json", "tokenizer_config.json"}
+
 DANGEROUS_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("network", re.compile(r"\b(socket|urllib|requests|httpx|aiohttp)\b")),
     ("subprocess", re.compile(r"\b(subprocess|os\.system|os\.popen|pty\.spawn)\b")),
@@ -48,20 +50,21 @@ def check_l3(root: Path) -> LayerResult:
     auto_map = False
     custom_code = False
 
-    config_paths = []
-    if root.is_dir():
-        for name in ("config.json", "tokenizer_config.json"):
-            candidate = root / name
-            if candidate.is_file():
-                config_paths.append(candidate)
-    for cfg in config_paths:
+    for cfg in files:
+        if cfg.name not in CONFIG_NAMES:
+            continue
         data = _read_json(cfg)
+        label = (
+            cfg.relative_to(root).as_posix()
+            if root.is_dir() and cfg.is_relative_to(root)
+            else cfg.name
+        )
         if data.get("auto_map"):
             auto_map = True
-            details.append(f"{cfg.name}: auto_map={data.get('auto_map')!r}")
+            details.append(f"{label}: auto_map={data.get('auto_map')!r}")
         if data.get("custom_code") or data.get("trust_remote_code"):
             custom_code = True
-            details.append(f"{cfg.name}: custom_code / trust_remote_code")
+            details.append(f"{label}: custom_code / trust_remote_code")
 
     dangerous = False
     for path in py_files:

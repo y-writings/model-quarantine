@@ -171,6 +171,61 @@ def test_l3_warn_bundled_python(tmp_path: Path) -> None:
     assert any("modeling_demo.py" in d for d in result.details)
 
 
+def test_l3_warns_on_nested_component_auto_map(iso_env: Path) -> None:
+    model = write_safetensors_model(iso_env / "model")
+    component = model / "component"
+    component.mkdir()
+    nested = component / "config.json"
+    nested.write_text(
+        json.dumps({"auto_map": {"AutoModel": "other/repo--modeling.Custom"}}),
+        encoding="utf-8",
+    )
+    skipped = model / "__pycache__"
+    skipped.mkdir()
+    (skipped / "config.json").write_text(
+        json.dumps({"auto_map": {"AutoModel": "ignored/repo--modeling.Skip"}}),
+        encoding="utf-8",
+    )
+
+    component_only = check_l3(component)
+    assert component_only.verdict is Verdict.WARN
+
+    settings = load_settings()
+    hub = FakeHub(model)
+    result = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert result.verdict is Verdict.WARN
+    assert result.usable is False
+    l3 = next(layer for layer in result.layers if layer.layer == "L3")
+    assert l3.verdict is Verdict.WARN
+    assert any("component/config.json" in detail for detail in l3.details)
+    assert not any("__pycache__" in detail for detail in l3.details)
+    assert any(item.path == "component/config.json" for item in result.files)
+
+    cached = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert cached.cache_hit is True
+    assert cached.verdict is Verdict.WARN
+
+    nested.write_text(
+        json.dumps({"auto_map": {"AutoModel": "other/repo--modeling.Changed"}}),
+        encoding="utf-8",
+    )
+    changed = check_path(
+        model,
+        settings=settings,
+        repo=TRUSTED_REPO,
+        revision=REV,
+        hub=FakeHub(model),
+    )
+    assert changed.cache_hit is False
+    assert changed.verdict is Verdict.WARN
+    changed_l3 = next(layer for layer in changed.layers if layer.layer == "L3")
+    assert any("modeling.Changed" in detail for detail in changed_l3.details)
+
+
 def test_l3_warn_dangerous_patterns_still_human(tmp_path: Path) -> None:
     model = write_safetensors_model(
         tmp_path / "m",
