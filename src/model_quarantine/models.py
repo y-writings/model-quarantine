@@ -107,6 +107,7 @@ class CheckResult:
     checker_version: str = __version__
     notes: list[str] = field(default_factory=list)
     base: str | None = None
+    base_digest: str | None = None
     trust_digest: str | None = None
     tool_versions: dict[str, str] = field(default_factory=dict)
     tools: str | None = None
@@ -129,6 +130,7 @@ class CheckResult:
             "repo": self.repo,
             "revision": self.revision,
             "base": self.base,
+            "base_digest": self.base_digest,
             "trust_digest": self.trust_digest,
             "tool_versions": dict(self.tool_versions),
             "origin_verified": self.origin_verified,

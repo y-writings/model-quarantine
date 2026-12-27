@@ -26,9 +26,9 @@ def load_trust_list(override: Path | None = None) -> set[str]:
         extra = read_json(override)
         publishers.update(extra.get("publishers") or [])
         converters.update(extra.get("converters") or [])
-        # Allow a full replacement list under "trusted".
-        if extra.get("trusted"):
-            return {str(item) for item in extra["trusted"]}
+        # Allow a full replacement list under "trusted", including an empty list.
+        if "trusted" in extra:
+            return {str(item) for item in (extra.get("trusted") or [])}
     return {str(item) for item in publishers | converters}
 
 

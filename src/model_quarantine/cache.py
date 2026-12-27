@@ -55,6 +55,7 @@ class Allowlist:
         trust_digest: str,
         tools: str | None = None,
         require_origin_verified: bool = False,
+        base_digest: str | None = None,
     ) -> dict[str, Any] | None:
         current = {f.path: f.sha256 for f in files}
         tools = tools or tool_fingerprint()
@@ -75,13 +76,15 @@ class Allowlist:
                 return None
             if (entry.get("base") or None) != (base or None):
                 return None
+            if (entry.get("base_digest") or None) != (base_digest or None):
+                return None
             if (entry.get("trust_digest") or None) != trust_digest:
                 return None
             if require_origin_verified and not entry.get("origin_verified"):
                 return None
             return entry
 
-        key = cache_key(repo, revision, digest, base, trust_digest, tools)
+        key = cache_key(repo, revision, digest, base, trust_digest, tools, base_digest)
         hit = valid(self._data["entries"].get(key))
         if hit:
             return hit
@@ -114,11 +117,13 @@ class Allowlist:
             result.base,
             result.trust_digest,
             tools,
+            result.base_digest,
         )
         self._data["entries"][key] = {
             "repo": result.repo,
             "revision": result.revision,
             "base": result.base,
+            "base_digest": result.base_digest,
             "path": result.path,
             "content_digest": result.content_digest,
             "files": {f.path: f.sha256 for f in result.files},
@@ -174,6 +179,7 @@ def result_from_cache(
         repo=entry.get("repo"),
         revision=entry.get("revision"),
         base=entry.get("base"),
+        base_digest=entry.get("base_digest"),
         verdict=verdict,
         layers=layers,
         files=files,

@@ -79,14 +79,19 @@ def find_model_roots(root: Path) -> list[Path]:
         return [root]
 
     found: list[Path] = []
+
+    def add(candidate: Path) -> None:
+        resolved = candidate.resolve() if candidate.exists() else candidate
+        if any(resolved == existing.resolve() or resolved.is_relative_to(existing) for existing in found):
+            return
+        found.append(candidate)
+
     # Hugging Face cache layout: models--org--name/snapshots/<rev>/
     for snapshots in root.glob("models--*/snapshots"):
         if snapshots.is_dir():
             for snap in sorted(snapshots.iterdir()):
                 if snap.is_dir() and looks_like_model_dir(snap):
-                    found.append(snap)
-    if found:
-        return found
+                    add(snap)
 
     for dirpath in sorted(p for p in root.rglob("*") if p.is_dir()):
         rel = dirpath.relative_to(root)
@@ -94,14 +99,12 @@ def find_model_roots(root: Path) -> list[Path]:
             continue
         if looks_like_model_dir(dirpath):
             # Prefer the directory itself, not nested children already covered.
-            if not any(dirpath.is_relative_to(existing) for existing in found):
-                found.append(dirpath)
+            add(dirpath)
     # Also pick up standalone GGUF files that are not inside a model dir.
     for gguf in sorted(root.rglob("*.gguf")):
         if is_skipped(gguf.relative_to(root)):
             continue
-        if not any(gguf.is_relative_to(existing) for existing in found):
-            found.append(gguf)
+        add(gguf)
     return found
 
 

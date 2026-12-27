@@ -11,7 +11,7 @@ from model_quarantine.api import lookup
 from model_quarantine.checker import check_path
 from model_quarantine.config import load_settings
 from model_quarantine.hashutil import sha256_file
-from model_quarantine.inventory import parse_hf_cache_identity
+from model_quarantine.inventory import find_model_roots, parse_hf_cache_identity
 from model_quarantine.layers.l0_format import check_l0
 from model_quarantine.layers.l1_origin import check_l1
 from model_quarantine.layers.l2_template import check_l2
@@ -371,3 +371,86 @@ def test_hf_snapshot_symlink_keeps_identity_and_suffix(iso_env: Path) -> None:
     assert inferred.repo == TRUSTED_REPO
     assert inferred.revision == REV
     assert inferred.verdict is Verdict.PASS
+
+
+def test_empty_trusted_replacement_revokes_every_publisher(iso_env: Path) -> None:
+    model = write_safetensors_model(iso_env / "model")
+    _write_trust(iso_env, ["LiquidAI"])
+    settings = load_settings()
+    hub = FakeHub(model)
+    first = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert first.verdict is Verdict.PASS
+    _write_trust(iso_env, [])
+    assert load_trust_list(load_settings().trust_path) == set()
+    second = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert second.cache_hit is False
+    assert second.verdict is Verdict.WARN
+    assert second.usable is False
+    assert "信頼リスト外" in next(
+        layer.reason for layer in second.layers if layer.layer == "L1"
+    )
+
+
+def test_cache_invalidates_when_local_base_contents_change(iso_env: Path) -> None:
+    model = iso_env / "gguf-model"
+    model.mkdir()
+    build_test_gguf(model / "model.gguf", chat_template=CLEAN_TMPL)
+    base = iso_env / "base.jinja"
+    base.write_text(CLEAN_TMPL, encoding="utf-8")
+    settings = load_settings()
+    hub = FakeHub(model)
+    first = check_path(
+        model,
+        settings=settings,
+        repo=TRUSTED_REPO,
+        revision=REV,
+        hub=hub,
+        base=str(base),
+    )
+    assert first.cache_hit is False
+    assert first.base_digest == sha256_file(base)
+    second = check_path(
+        model,
+        settings=settings,
+        repo=TRUSTED_REPO,
+        revision=REV,
+        hub=hub,
+        base=str(base),
+    )
+    assert second.cache_hit is True
+    base.write_text(CLEAN_TMPL + " edited", encoding="utf-8")
+    third = check_path(
+        model,
+        settings=settings,
+        repo=TRUSTED_REPO,
+        revision=REV,
+        hub=hub,
+        base=str(base),
+    )
+    assert third.cache_hit is False
+    assert third.base_digest == sha256_file(base)
+    l2 = next(layer for layer in third.layers if layer.layer == "L2")
+    assert l2.verdict is Verdict.WARN
+
+
+def test_find_model_roots_keeps_snapshots_and_sibling_dirs(iso_env: Path) -> None:
+    root = iso_env / "mixed-scan"
+    src = write_safetensors_model(root / "src")
+    repo_dir = root / "models--LiquidAI--tiny-demo"
+    blobs = repo_dir / "blobs"
+    snap = repo_dir / "snapshots" / REV
+    blobs.mkdir(parents=True)
+    snap.mkdir(parents=True)
+    for path in src.iterdir():
+        digest = sha256_file(path)
+        (blobs / digest).write_bytes(path.read_bytes())
+        (snap / path.name).symlink_to(Path("..") / ".." / "blobs" / digest)
+    sibling = write_safetensors_model(root / "ordinary-model", code="x = 1\n")
+    found = {path.resolve() for path in find_model_roots(root)}
+    assert snap.resolve() in found
+    assert sibling.resolve() in found
+    assert (root / "src").resolve() in found

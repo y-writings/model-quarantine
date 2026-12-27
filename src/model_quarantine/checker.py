@@ -6,7 +6,13 @@ from pathlib import Path
 
 from model_quarantine.cache import Allowlist, result_from_cache
 from model_quarantine.config import Settings
-from model_quarantine.hashutil import content_digest, digest_files, tool_fingerprint, tool_versions
+from model_quarantine.hashutil import (
+    content_digest,
+    digest_files,
+    local_base_digest,
+    tool_fingerprint,
+    tool_versions,
+)
 from model_quarantine.hub import HubClient
 from model_quarantine.inventory import iter_files, logical_path, parse_hf_cache_identity
 from model_quarantine.layers.l0_format import check_l0
@@ -52,6 +58,7 @@ def check_path(
     versions = tool_versions()
     tools = tool_fingerprint(versions)
     online = _can_verify_origin(repo=repo, hub=hub, offline=offline)
+    base_digest = local_base_digest(base)
 
     store = allowlist or Allowlist(settings.allowlist_path)
     approval = store.approval_for(digest)
@@ -66,6 +73,7 @@ def check_path(
             trust_digest=policy,
             tools=tools,
             require_origin_verified=online,
+            base_digest=base_digest,
         )
         if cached is not None:
             result = result_from_cache(cached, path=str(path), files=digests, approval=approval)
@@ -97,6 +105,7 @@ def check_path(
         repo=repo,
         revision=revision,
         base=base,
+        base_digest=base_digest,
         verdict=verdict,
         layers=layers,
         files=digests,

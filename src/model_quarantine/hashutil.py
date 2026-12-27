@@ -82,6 +82,28 @@ def tool_fingerprint(versions: dict[str, str] | None = None) -> str:
     return ",".join(f"{name}={versions[name]}" for name in sorted(versions))
 
 
+def local_base_digest(base: str | None) -> str | None:
+    """Content digest of a local --base file or directory. Repo ids have no local digest."""
+    if not base:
+        return None
+    path = Path(base).expanduser()
+    try:
+        if path.is_file():
+            return sha256_file(path)
+        if path.is_dir():
+            hasher = hashlib.sha256()
+            for child in sorted(p for p in path.rglob("*") if p.is_file()):
+                rel = child.relative_to(path).as_posix()
+                hasher.update(rel.encode())
+                hasher.update(b"\0")
+                hasher.update(sha256_file(child).encode())
+                hasher.update(b"\n")
+            return hasher.hexdigest()
+    except OSError:
+        return "unreadable"
+    return None
+
+
 def cache_key(
     repo: str | None,
     revision: str | None,
@@ -89,8 +111,9 @@ def cache_key(
     base: str | None = None,
     trust_digest: str | None = None,
     tools: str | None = None,
+    base_digest: str | None = None,
 ) -> str:
     return (
         f"{repo or '-'}@{revision or '-'}#{digest}"
-        f"#{base or '-'}#{trust_digest or '-'}#{tools or '-'}"
+        f"#{base or '-'}#{base_digest or '-'}#{trust_digest or '-'}#{tools or '-'}"
     )
