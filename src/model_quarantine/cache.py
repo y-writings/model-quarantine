@@ -1,0 +1,148 @@
+"""Allowlist / result cache keyed by repo + revision + file SHA-256 digest."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from model_quarantine.hashutil import cache_key
+from model_quarantine.models import Approval, CheckResult, FileDigest, LayerResult, Verdict
+from model_quarantine.version import __version__
+
+
+class Allowlist:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._data: dict[str, Any] = {"entries": {}, "approvals": {}}
+        self.load()
+
+    def load(self) -> None:
+        if not self.path.is_file():
+            self._data = {"entries": {}, "approvals": {}}
+            return
+        with self.path.open(encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            raise ValueError(f"{self.path} is not a JSON object")
+        data.setdefault("entries", {})
+        data.setdefault("approvals", {})
+        self._data = data
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as fh:
+            json.dump(self._data, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        tmp.replace(self.path)
+
+    def lookup(
+        self,
+        repo: str | None,
+        revision: str | None,
+        digest: str,
+        files: list[FileDigest],
+    ) -> dict[str, Any] | None:
+        current = {f.path: f.sha256 for f in files}
+
+        def valid(entry: dict[str, Any] | None) -> dict[str, Any] | None:
+            if not entry:
+                return None
+            if entry.get("checker_version") != __version__:
+                return None
+            if (entry.get("files") or {}) != current:
+                return None
+            if entry.get("content_digest") != digest:
+                return None
+            return entry
+
+        key = cache_key(repo, revision, digest)
+        hit = valid(self._data["entries"].get(key))
+        if hit:
+            return hit
+        # Same bytes checked earlier under a known repo still count as a cache hit.
+        for entry in self._data["entries"].values():
+            found = valid(entry)
+            if found:
+                return found
+        return None
+
+    def approval_for(self, digest: str) -> Approval | None:
+        raw = self._data["approvals"].get(digest)
+        if not raw:
+            return None
+        return Approval(
+            reason=raw["reason"],
+            approved_at=raw["approved_at"],
+            files=dict(raw.get("files") or {}),
+            content_digest=raw.get("content_digest") or digest,
+        )
+
+    def store_result(self, result: CheckResult) -> None:
+        key = cache_key(result.repo, result.revision, result.content_digest)
+        self._data["entries"][key] = {
+            "repo": result.repo,
+            "revision": result.revision,
+            "path": result.path,
+            "content_digest": result.content_digest,
+            "files": {f.path: f.sha256 for f in result.files},
+            "verdict": result.verdict.value,
+            "layers": [layer.to_dict() for layer in result.layers],
+            "notes": list(result.notes),
+            "checker_version": result.checker_version,
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self.save()
+
+    def record_approval(self, result: CheckResult, reason: str) -> Approval:
+        reason = reason.strip()
+        if not reason:
+            raise ValueError("approval requires a non-empty reason")
+        approval = Approval(
+            reason=reason,
+            approved_at=datetime.now(timezone.utc).isoformat(),
+            files={f.path: f.sha256 for f in result.files},
+            content_digest=result.content_digest,
+        )
+        self._data["approvals"][result.content_digest] = approval.to_dict()
+        self.save()
+        return approval
+
+
+def result_from_cache(
+    entry: dict[str, Any],
+    *,
+    path: str,
+    files: list[FileDigest],
+    approval: Approval | None,
+) -> CheckResult:
+    layers = [
+        LayerResult(
+            layer=item["layer"],
+            title=item["title"],
+            verdict=Verdict(item["verdict"]),
+            reason=item["reason"],
+            details=list(item.get("details") or []),
+        )
+        for item in entry.get("layers") or []
+    ]
+    verdict = Verdict(entry["verdict"])
+    approved = approval is not None and approval.content_digest == entry["content_digest"]
+    usable = verdict is Verdict.PASS or approved
+    return CheckResult(
+        path=path,
+        repo=entry.get("repo"),
+        revision=entry.get("revision"),
+        verdict=verdict,
+        layers=layers,
+        files=files,
+        content_digest=entry["content_digest"],
+        usable=usable,
+        approved=approved,
+        approval=approval if approved else None,
+        cache_hit=True,
+        checker_version=entry.get("checker_version") or __version__,
+        notes=list(entry.get("notes") or []),
+    )

@@ -1,0 +1,27 @@
+{
+  "comment": "Starting trust list of publisher orgs. A match means the Hub namespace is on this list, not that a model is safe. Override or extend via config.",
+  "publishers": [
+    "apple",
+    "black-forest-labs",
+    "deepseek-ai",
+    "google",
+    "HuggingFaceTB",
+    "LiquidAI",
+    "llava-hf",
+    "meta-llama",
+    "microsoft",
+    "mistralai",
+    "mlx-community",
+    "nvidia",
+    "openai",
+    "Qwen",
+    "sentence-transformers",
+    "stabilityai"
+  ],
+  "converters": [
+    "bartowski",
+    "lmstudio-community",
+    "MaziyarPanahi",
+    "unsloth"
+  ]
+}
