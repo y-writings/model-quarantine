@@ -116,13 +116,11 @@ class CheckResult:
     def exit_code(self) -> int:
         if self.usable:
             return EXIT_PASS
-        if self.verdict is Verdict.FAIL:
-            return EXIT_FAIL
         if self.verdict is Verdict.WARN:
             return EXIT_WARN
         if self.verdict is Verdict.UNCHECKED:
             return EXIT_UNCHECKED
-        return EXIT_PASS
+        return EXIT_FAIL
 
     def to_dict(self) -> dict[str, Any]:
         return {

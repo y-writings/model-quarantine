@@ -10,7 +10,7 @@ from pathlib import Path
 
 from model_quarantine.hashutil import git_blob_sha1, sha256_file
 from model_quarantine.hub import HubClient
-from model_quarantine.inventory import iter_files, logical_path
+from model_quarantine.inventory import hf_snapshot_root, iter_files, logical_path
 from model_quarantine.models import LayerResult, Verdict
 from model_quarantine.trust import is_trusted, publisher_of
 
@@ -47,7 +47,11 @@ def check_l1(
     details: list[str] = []
     root = logical_path(root)
     files = iter_files(root) if root.is_dir() else [root]
-    base = root if root.is_dir() else root.parent
+    snapshot = hf_snapshot_root(root)
+    if snapshot is not None:
+        base = snapshot
+    else:
+        base = root if root.is_dir() else root.parent
 
     if not revision or (revision and len(revision) != 40):
         details.append("リビジョンが完全なコミットハッシュに固定されていない")
@@ -100,7 +104,7 @@ def check_l1(
     matched = 0
     local_rels = []
     for path in files:
-        rel = path.relative_to(base).as_posix() if root.is_dir() else path.name
+        rel = path.relative_to(base).as_posix() if path.is_relative_to(base) else path.name
         local_rels.append(rel)
         remote = remote_by_path.get(rel)
         if remote is None:

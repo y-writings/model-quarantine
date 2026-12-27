@@ -492,6 +492,67 @@ def test_directory_symlink_cannot_hide_uninspected_code(iso_env: Path) -> None:
     assert not any(item.path.endswith("modeling_hidden.py") for item in result.files)
 
 
+def test_nested_snapshot_component_keeps_repo_relative_path(iso_env: Path) -> None:
+    snap = _write_hf_snapshot(iso_env)
+    component = snap / "component"
+    component.mkdir()
+    src = write_safetensors_model(iso_env / "component-src")
+    blobs = snap.parent.parent / "blobs"
+    for path in src.iterdir():
+        digest = sha256_file(path)
+        blob = blobs / digest
+        if not blob.exists():
+            blob.write_bytes(path.read_bytes())
+        (component / path.name).symlink_to(Path("..") / ".." / ".." / "blobs" / digest)
+
+    settings = load_settings()
+    hub = FakeHub(snap)
+    whole = check_path(snap, settings=settings, hub=hub)
+    assert whole.verdict is Verdict.PASS
+    nested_dir = check_path(component, settings=settings, hub=hub, use_cache=False)
+    assert nested_dir.repo == TRUSTED_REPO
+    assert nested_dir.revision == REV
+    nested_l1 = next(layer for layer in nested_dir.layers if layer.layer == "L1")
+    assert nested_l1.verdict is Verdict.PASS
+    weight = component / "model.safetensors"
+    nested_file = check_path(weight, settings=settings, hub=hub, use_cache=False)
+    file_l1 = next(layer for layer in nested_file.layers if layer.layer == "L1")
+    assert file_l1.verdict is Verdict.PASS
+    assert nested_file.verdict is Verdict.PASS
+
+
+def test_standalone_file_ignores_sibling_directory_symlink(iso_env: Path) -> None:
+    model = write_safetensors_model(iso_env / "model")
+    weight = model / "model.safetensors"
+    sibling = iso_env / "unrelated"
+    sibling.mkdir()
+    (model / "linked").symlink_to(sibling, target_is_directory=True)
+    settings = load_settings()
+    hub = FakeHub(model)
+    result = check_path(
+        weight,
+        settings=settings,
+        repo=TRUSTED_REPO,
+        revision=REV,
+        hub=hub,
+    )
+    assert result.verdict is Verdict.PASS
+    assert result.usable is True
+    assert result.exit_code() == 0
+
+    blocked = check_path(
+        model,
+        settings=settings,
+        repo=TRUSTED_REPO,
+        revision=REV,
+        hub=hub,
+        use_cache=False,
+    )
+    assert blocked.verdict is Verdict.FAIL
+    assert blocked.usable is False
+    assert blocked.exit_code() == 1
+
+
 def test_hf_snapshot_symlink_keeps_identity_and_suffix(iso_env: Path) -> None:
     snap = _write_hf_snapshot(iso_env)
     weight = snap / "model.safetensors"

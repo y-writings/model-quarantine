@@ -74,8 +74,20 @@ def directory_symlinks(root: Path) -> list[Path]:
 
 
 def has_directory_symlink(path: Path) -> bool:
-    target = path if path.is_dir() else path.parent
-    return bool(directory_symlinks(target))
+    # A file target is only itself. Sibling directories are outside that boundary.
+    if not path.is_dir():
+        return False
+    return bool(directory_symlinks(path))
+
+
+def hf_snapshot_root(path: Path) -> Path | None:
+    """Return the snapshots/<rev> directory that contains path, if any."""
+    logical = logical_path(path)
+    parts = logical.parts
+    for i, part in enumerate(parts):
+        if part.startswith("models--") and i + 2 < len(parts) and parts[i + 1] == "snapshots":
+            return Path(*parts[: i + 3])
+    return None
 
 
 def iter_files(root: Path) -> list[Path]:

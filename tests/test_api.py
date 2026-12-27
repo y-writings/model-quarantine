@@ -9,7 +9,7 @@ from model_quarantine.cache import Allowlist
 from model_quarantine.checker import check_path
 from model_quarantine.config import load_settings
 from model_quarantine.errors import UnverifiedModelError
-from model_quarantine.models import Verdict
+from model_quarantine.models import CheckResult, Verdict
 from tests.conftest import REV, TRUSTED_REPO, FakeHub, write_safetensors_model
 
 
@@ -92,6 +92,20 @@ def test_directory_symlink_blocks_prior_approval(iso_env: Path) -> None:
     assert rechecked.usable is False
     with pytest.raises(UnverifiedModelError):
         ensure_verified(model, settings=settings)
+
+
+def test_exit_code_is_nonzero_when_not_usable() -> None:
+    result = CheckResult(
+        path="model.safetensors",
+        repo=None,
+        revision=None,
+        verdict=Verdict.PASS,
+        layers=[],
+        files=[],
+        content_digest="",
+        usable=False,
+    )
+    assert result.exit_code() != 0
 
 
 def test_ensure_verified_warn_raises(iso_env: Path) -> None:
