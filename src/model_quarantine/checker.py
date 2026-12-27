@@ -6,16 +6,20 @@ from pathlib import Path
 
 from model_quarantine.cache import Allowlist, result_from_cache
 from model_quarantine.config import Settings
-from model_quarantine.hashutil import content_digest, digest_files
+from model_quarantine.hashutil import content_digest, digest_files, tool_fingerprint, tool_versions
 from model_quarantine.hub import HubClient
-from model_quarantine.inventory import iter_files, parse_hf_cache_identity
+from model_quarantine.inventory import iter_files, logical_path, parse_hf_cache_identity
 from model_quarantine.layers.l0_format import check_l0
-from model_quarantine.layers.l1_origin import check_l1
+from model_quarantine.layers.l1_origin import check_l1, origin_verification_complete
 from model_quarantine.layers.l2_template import check_l2
 from model_quarantine.layers.l3_code import check_l3
 from model_quarantine.models import CheckResult, Verdict, combine_verdict
-from model_quarantine.trust import load_trust_list
+from model_quarantine.trust import load_trust_list, trust_digest
 from model_quarantine.version import __version__
+
+
+def _can_verify_origin(*, repo: str | None, hub: HubClient | None, offline: bool) -> bool:
+    return (not offline) and hub is not None and bool(repo)
 
 
 def check_path(
@@ -30,7 +34,7 @@ def check_path(
     offline: bool = False,
     use_cache: bool = True,
 ) -> CheckResult:
-    path = path.expanduser().resolve()
+    path = logical_path(path)
     if not path.exists():
         raise FileNotFoundError(path)
 
@@ -38,22 +42,35 @@ def check_path(
     repo = repo or inferred_repo
     revision = revision or inferred_rev
 
-    root = path if path.is_dir() else path.parent
     files_on_disk = iter_files(path)
     digest_root = path if path.is_dir() else path.parent
     digests = digest_files(digest_root, files_on_disk)
     digest = content_digest(digests)
 
+    trusted = load_trust_list(settings.trust_path)
+    policy = trust_digest(trusted)
+    versions = tool_versions()
+    tools = tool_fingerprint(versions)
+    online = _can_verify_origin(repo=repo, hub=hub, offline=offline)
+
     store = allowlist or Allowlist(settings.allowlist_path)
     approval = store.approval_for(digest)
 
     if use_cache:
-        cached = store.lookup(repo, revision, digest, digests, base=base)
+        cached = store.lookup(
+            repo,
+            revision,
+            digest,
+            digests,
+            base=base,
+            trust_digest=policy,
+            tools=tools,
+            require_origin_verified=online,
+        )
         if cached is not None:
             result = result_from_cache(cached, path=str(path), files=digests, approval=approval)
             return result
 
-    trusted = load_trust_list(settings.trust_path)
     layers = [
         check_l0(path),
         check_l1(
@@ -74,6 +91,7 @@ def check_path(
         "チェックを通っても重みに埋め込まれたバックドアが無いことは証明できない。",
         "ハッシュ照合は HF 上のファイルと同一であることだけを示す。",
     ]
+    l1 = next(layer for layer in layers if layer.layer == "L1")
     result = CheckResult(
         path=str(path),
         repo=repo,
@@ -89,6 +107,12 @@ def check_path(
         cache_hit=False,
         checker_version=__version__,
         notes=notes,
+        trust_digest=policy,
+        tool_versions=versions,
+        tools=tools,
+        origin_verified=origin_verification_complete(
+            l1, repo=repo, hub=hub, offline=offline
+        ),
     )
     store.store_result(result)
     return result

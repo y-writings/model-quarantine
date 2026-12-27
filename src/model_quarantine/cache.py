@@ -1,4 +1,10 @@
-"""Allowlist / result cache keyed by repo + revision + file SHA-256 digest."""
+"""Allowlist / result cache.
+
+A cached verdict is reusable only when every input that can change it still
+matches: requested origin, file hashes, --base, effective trust policy, and
+scanner/checker versions. An entry whose origin check never finished is not
+reused by a later online request.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from model_quarantine.hashutil import cache_key
+from model_quarantine.hashutil import cache_key, tool_fingerprint, tool_versions
 from model_quarantine.models import Approval, CheckResult, FileDigest, LayerResult, Verdict
 from model_quarantine.version import __version__
 
@@ -45,13 +51,23 @@ class Allowlist:
         digest: str,
         files: list[FileDigest],
         base: str | None = None,
+        *,
+        trust_digest: str,
+        tools: str | None = None,
+        require_origin_verified: bool = False,
     ) -> dict[str, Any] | None:
         current = {f.path: f.sha256 for f in files}
+        tools = tools or tool_fingerprint()
+        current_tools = tool_versions()
 
         def valid(entry: dict[str, Any] | None) -> dict[str, Any] | None:
             if not entry:
                 return None
             if entry.get("checker_version") != __version__:
+                return None
+            if (entry.get("tool_versions") or {}) != current_tools:
+                return None
+            if (entry.get("tools") or tool_fingerprint(entry.get("tool_versions") or {})) != tools:
                 return None
             if (entry.get("files") or {}) != current:
                 return None
@@ -59,14 +75,18 @@ class Allowlist:
                 return None
             if (entry.get("base") or None) != (base or None):
                 return None
+            if (entry.get("trust_digest") or None) != trust_digest:
+                return None
+            if require_origin_verified and not entry.get("origin_verified"):
+                return None
             return entry
 
-        key = cache_key(repo, revision, digest, base)
+        key = cache_key(repo, revision, digest, base, trust_digest, tools)
         hit = valid(self._data["entries"].get(key))
         if hit:
             return hit
         # Origin-unspecified lookups (plain local path) may reuse a prior
-        # result for the same bytes and the same --base context.
+        # result for the same bytes and the same verdict inputs.
         if repo is None and revision is None:
             for entry in self._data["entries"].values():
                 found = valid(entry)
@@ -86,7 +106,15 @@ class Allowlist:
         )
 
     def store_result(self, result: CheckResult) -> None:
-        key = cache_key(result.repo, result.revision, result.content_digest, result.base)
+        tools = result.tools or tool_fingerprint()
+        key = cache_key(
+            result.repo,
+            result.revision,
+            result.content_digest,
+            result.base,
+            result.trust_digest,
+            tools,
+        )
         self._data["entries"][key] = {
             "repo": result.repo,
             "revision": result.revision,
@@ -98,6 +126,10 @@ class Allowlist:
             "layers": [layer.to_dict() for layer in result.layers],
             "notes": list(result.notes),
             "checker_version": result.checker_version,
+            "trust_digest": result.trust_digest,
+            "tool_versions": dict(result.tool_versions or tool_versions()),
+            "tools": tools,
+            "origin_verified": bool(result.origin_verified),
             "checked_at": datetime.now(timezone.utc).isoformat(),
         }
         self.save()
@@ -152,4 +184,8 @@ def result_from_cache(
         cache_hit=True,
         checker_version=entry.get("checker_version") or __version__,
         notes=list(entry.get("notes") or []),
+        trust_digest=entry.get("trust_digest"),
+        tool_versions=dict(entry.get("tool_versions") or {}),
+        tools=entry.get("tools"),
+        origin_verified=bool(entry.get("origin_verified")),
     )

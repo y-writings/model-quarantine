@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from importlib import resources
 from pathlib import Path
@@ -40,3 +41,9 @@ def publisher_of(repo: str | None) -> str | None:
 def is_trusted(repo: str | None, trusted: set[str]) -> bool:
     pub = publisher_of(repo)
     return bool(pub) and pub in trusted
+
+
+def trust_digest(trusted: set[str]) -> str:
+    """Stable fingerprint of the effective publisher policy."""
+    payload = "\n".join(sorted(trusted))
+    return hashlib.sha256(payload.encode()).hexdigest()

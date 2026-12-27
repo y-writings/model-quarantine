@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import json
 import os
 import pickle
 from pathlib import Path
 
 from gguf_radar.cdr import build_test_gguf
 
+from model_quarantine.api import lookup
 from model_quarantine.checker import check_path
 from model_quarantine.config import load_settings
+from model_quarantine.hashutil import sha256_file
+from model_quarantine.inventory import parse_hf_cache_identity
 from model_quarantine.layers.l0_format import check_l0
 from model_quarantine.layers.l1_origin import check_l1
 from model_quarantine.layers.l2_template import check_l2
@@ -211,3 +215,159 @@ def test_l2_scans_sidecar_template_when_gguf_present(tmp_path: Path) -> None:
     (model / "chat_template.jinja").write_text(MALICIOUS_TMPL, encoding="utf-8")
     result = check_l2(model)
     assert result.verdict is Verdict.FAIL
+
+
+def _write_trust(iso_env: Path, trusted: list[str]) -> None:
+    trust_dir = iso_env / "config" / "model-quarantine"
+    trust_dir.mkdir(parents=True, exist_ok=True)
+    (trust_dir / "trust.json").write_text(
+        json.dumps({"trusted": trusted}), encoding="utf-8"
+    )
+
+
+def test_cache_invalidates_when_trust_changes(iso_env: Path) -> None:
+    model = write_safetensors_model(iso_env / "model")
+    _write_trust(iso_env, ["LiquidAI"])
+    settings = load_settings()
+    hub = FakeHub(model)
+    first = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert first.verdict is Verdict.PASS
+    assert first.usable
+    _write_trust(iso_env, ["someone-else"])
+    settings = load_settings()
+    second = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert second.cache_hit is False
+    assert second.verdict is Verdict.WARN
+    assert second.usable is False
+    cached = lookup(model, settings=settings)
+    assert cached is None or cached.verdict is not Verdict.PASS
+
+
+def test_offline_cache_is_reverified_when_online(iso_env: Path) -> None:
+    model = write_safetensors_model(iso_env / "model")
+    settings = load_settings()
+    hub = FakeHub(model)
+    first = check_path(
+        model,
+        settings=settings,
+        repo=TRUSTED_REPO,
+        revision=REV,
+        hub=None,
+        offline=True,
+    )
+    assert first.verdict is Verdict.WARN
+    assert first.origin_verified is False
+    second = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert second.cache_hit is False
+    assert second.origin_verified is True
+    assert second.verdict is Verdict.PASS
+    third = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert third.cache_hit is True
+    assert third.verdict is Verdict.PASS
+
+
+def test_api_failure_cache_is_retried(iso_env: Path) -> None:
+    model = write_safetensors_model(iso_env / "model")
+    settings = load_settings()
+
+    class BoomHub(FakeHub):
+        def list_files(self, repo: str, revision: str):
+            raise RuntimeError("hub unreachable")
+
+    first = check_path(
+        model,
+        settings=settings,
+        repo=TRUSTED_REPO,
+        revision=REV,
+        hub=BoomHub(model),
+    )
+    assert first.verdict is Verdict.WARN
+    assert first.origin_verified is False
+    second = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=FakeHub(model)
+    )
+    assert second.cache_hit is False
+    assert second.verdict is Verdict.PASS
+
+
+def test_cache_invalidates_when_tool_versions_change(
+    iso_env: Path, monkeypatch
+) -> None:
+    model = write_safetensors_model(iso_env / "model")
+    settings = load_settings()
+    hub = FakeHub(model)
+    first = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert first.cache_hit is False
+    monkeypatch.setattr(
+        "model_quarantine.cache.tool_versions",
+        lambda: {
+            "model-quarantine": "9.9.9",
+            "gguf-radar": "0.0.0",
+            "picklescan": "0.0.0",
+        },
+    )
+    monkeypatch.setattr(
+        "model_quarantine.cache.tool_fingerprint",
+        lambda versions=None: "model-quarantine=9.9.9,gguf-radar=0.0.0,picklescan=0.0.0",
+    )
+    second = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert second.cache_hit is False
+
+
+def _write_hf_snapshot(root: Path) -> Path:
+    src = write_safetensors_model(root / "src")
+    repo_dir = root / "hub" / "models--LiquidAI--tiny-demo"
+    blobs = repo_dir / "blobs"
+    snap = repo_dir / "snapshots" / REV
+    blobs.mkdir(parents=True)
+    snap.mkdir(parents=True)
+    for path in src.iterdir():
+        digest = sha256_file(path)
+        blob = blobs / digest
+        blob.write_bytes(path.read_bytes())
+        (snap / path.name).symlink_to(Path("..") / ".." / "blobs" / digest)
+    return snap
+
+
+def test_hf_snapshot_symlink_keeps_identity_and_suffix(iso_env: Path) -> None:
+    snap = _write_hf_snapshot(iso_env)
+    weight = snap / "model.safetensors"
+    assert weight.is_symlink()
+    repo, revision = parse_hf_cache_identity(weight)
+    assert repo == TRUSTED_REPO
+    assert revision == REV
+    settings = load_settings()
+    hub = FakeHub(snap)
+    directory = check_path(snap, settings=settings, hub=hub)
+    assert directory.repo == TRUSTED_REPO
+    assert directory.revision == REV
+    assert directory.verdict is Verdict.PASS
+    single = check_path(
+        weight,
+        settings=settings,
+        repo=TRUSTED_REPO,
+        revision=REV,
+        hub=hub,
+        use_cache=False,
+    )
+    layers = {layer.layer: layer for layer in single.layers}
+    assert layers["L0"].verdict is Verdict.PASS
+    assert "safetensors" in layers["L0"].reason
+    assert layers["L1"].verdict is Verdict.PASS
+    assert single.verdict is Verdict.PASS
+    inferred = check_path(weight, settings=settings, hub=hub, use_cache=False)
+    assert inferred.repo == TRUSTED_REPO
+    assert inferred.revision == REV
+    assert inferred.verdict is Verdict.PASS

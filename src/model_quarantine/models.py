@@ -107,6 +107,10 @@ class CheckResult:
     checker_version: str = __version__
     notes: list[str] = field(default_factory=list)
     base: str | None = None
+    trust_digest: str | None = None
+    tool_versions: dict[str, str] = field(default_factory=dict)
+    tools: str | None = None
+    origin_verified: bool = False
 
     def exit_code(self) -> int:
         if self.usable:
@@ -125,6 +129,9 @@ class CheckResult:
             "repo": self.repo,
             "revision": self.revision,
             "base": self.base,
+            "trust_digest": self.trust_digest,
+            "tool_versions": dict(self.tool_versions),
+            "origin_verified": self.origin_verified,
             "verdict": self.verdict.value,
             "usable": self.usable,
             "approved": self.approved,

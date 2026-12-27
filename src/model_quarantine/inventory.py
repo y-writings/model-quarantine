@@ -20,6 +20,24 @@ def is_skipped(path: Path) -> bool:
     return any(part in SKIP_DIR_NAMES for part in path.parts) or path.name in SKIP_FILE_NAMES
 
 
+def logical_path(path: Path) -> Path:
+    """Absolute path that keeps the caller's filename.
+
+    Hugging Face cache snapshots store weights as
+    ``snapshots/<rev>/model.safetensors -> ../../blobs/<hash>``.
+    Resolving the final symlink would drop the repo, revision, and suffix.
+    Parent components are still resolved so ``..`` and directory symlinks
+    collapse, while bytes are read through the file symlink as usual.
+    """
+    expanded = path.expanduser()
+    absolute = expanded if expanded.is_absolute() else Path.cwd() / expanded
+    try:
+        parent = absolute.parent.resolve()
+    except OSError:
+        parent = absolute.parent
+    return parent / absolute.name
+
+
 def iter_files(root: Path) -> list[Path]:
     if root.is_file():
         return [root]
@@ -54,7 +72,9 @@ def looks_like_model_dir(path: Path) -> bool:
 
 def find_model_roots(root: Path) -> list[Path]:
     """Find model directories under HF cache, LM Studio, ComfyUI models/, or a plain folder."""
-    root = root.resolve()
+    root = logical_path(root)
+    if root.is_dir():
+        root = root.resolve()
     if looks_like_model_dir(root):
         return [root]
 
@@ -87,7 +107,7 @@ def find_model_roots(root: Path) -> list[Path]:
 
 def parse_hf_cache_identity(path: Path) -> tuple[str | None, str | None]:
     """Return (repo, revision) when path sits in a Hugging Face cache snapshot."""
-    parts = path.resolve().parts
+    parts = logical_path(path).parts
     for i, part in enumerate(parts):
         if part.startswith("models--") and i + 2 < len(parts) and parts[i + 1] == "snapshots":
             repo = part[len("models--") :].replace("--", "/")

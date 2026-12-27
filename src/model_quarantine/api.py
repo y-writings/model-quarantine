@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from model_quarantine.cache import Allowlist
+from model_quarantine.cache import Allowlist, result_from_cache
 from model_quarantine.checker import check_path
 from model_quarantine.config import Settings, load_settings
 from model_quarantine.errors import UnverifiedModelError
-from model_quarantine.hashutil import content_digest, digest_files
+from model_quarantine.hashutil import content_digest, digest_files, tool_fingerprint
 from model_quarantine.hub import LiveHubClient
-from model_quarantine.inventory import iter_files, parse_hf_cache_identity
+from model_quarantine.inventory import iter_files, logical_path, parse_hf_cache_identity
 from model_quarantine.models import CheckResult, Verdict
+from model_quarantine.trust import load_trust_list, trust_digest
 
 
 def check(
@@ -37,7 +38,7 @@ def check(
 def lookup(path: str | Path, *, settings: Settings | None = None) -> CheckResult | None:
     """Return a cached result if hashes still match; otherwise None (unchecked)."""
     settings = settings or load_settings()
-    target = Path(path).expanduser().resolve()
+    target = logical_path(Path(path))
     if not target.exists():
         return None
     repo, revision = parse_hf_cache_identity(target)
@@ -45,12 +46,21 @@ def lookup(path: str | Path, *, settings: Settings | None = None) -> CheckResult
     digest_root = target if target.is_dir() else target.parent
     digests = digest_files(digest_root, files)
     digest = content_digest(digests)
+    policy = trust_digest(load_trust_list(settings.trust_path))
     store = Allowlist(settings.allowlist_path)
-    cached = store.lookup(repo, revision, digest, digests, base=None)
+    cached = store.lookup(
+        repo,
+        revision,
+        digest,
+        digests,
+        base=None,
+        trust_digest=policy,
+        tools=tool_fingerprint(),
+        # An unfinished origin check is not a completed verification.
+        require_origin_verified=True,
+    )
     if cached is None:
         return None
-    from model_quarantine.cache import result_from_cache
-
     return result_from_cache(
         cached,
         path=str(target),

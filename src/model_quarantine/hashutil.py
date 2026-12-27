@@ -59,10 +59,38 @@ def content_digest(files: list[FileDigest]) -> str:
     return hasher.hexdigest()
 
 
+SCANNER_PACKAGES = ("gguf-radar", "picklescan")
+
+
+def tool_versions() -> dict[str, str]:
+    """Versions that can change a verdict: this checker plus the scanners."""
+    from importlib.metadata import PackageNotFoundError, version
+
+    from model_quarantine.version import __version__
+
+    versions = {"model-quarantine": __version__}
+    for name in SCANNER_PACKAGES:
+        try:
+            versions[name] = version(name)
+        except PackageNotFoundError:
+            versions[name] = "missing"
+    return versions
+
+
+def tool_fingerprint(versions: dict[str, str] | None = None) -> str:
+    versions = versions or tool_versions()
+    return ",".join(f"{name}={versions[name]}" for name in sorted(versions))
+
+
 def cache_key(
     repo: str | None,
     revision: str | None,
     digest: str,
     base: str | None = None,
+    trust_digest: str | None = None,
+    tools: str | None = None,
 ) -> str:
-    return f"{repo or '-'}@{revision or '-'}#{digest}#{base or '-'}"
+    return (
+        f"{repo or '-'}@{revision or '-'}#{digest}"
+        f"#{base or '-'}#{trust_digest or '-'}#{tools or '-'}"
+    )

@@ -13,7 +13,7 @@ from model_quarantine.checker import check_path
 from model_quarantine.config import load_settings
 from model_quarantine.errors import ModelQuarantineError
 from model_quarantine.hub import LiveHubClient, looks_like_repo_spec, parse_repo_rev
-from model_quarantine.inventory import find_model_roots, parse_hf_cache_identity
+from model_quarantine.inventory import find_model_roots, logical_path, parse_hf_cache_identity
 from model_quarantine.models import (
     EXIT_ERROR,
     EXIT_FAIL,
@@ -135,7 +135,7 @@ def _resolve_local(args: argparse.Namespace, settings, hub: LiveHubClient | None
     target = args.target
     repo = args.repo
     rev = args.rev
-    path = Path(target).expanduser()
+    path = logical_path(Path(target))
     if path.exists():
         inferred_repo, inferred_rev = parse_hf_cache_identity(path)
         from model_quarantine.place import read_meta
@@ -264,7 +264,7 @@ def cmd_approve(args: argparse.Namespace) -> int:
     if not reason:
         raise ModelQuarantineError("approve には空でない --reason が必要")
     settings = _settings(args)
-    path = args.path.expanduser().resolve()
+    path = logical_path(args.path)
     if not path.exists():
         raise ModelQuarantineError(f"path が見つからない: {path}")
     hub = None if args.offline else LiveHubClient(token=settings.hf_token)

@@ -10,11 +10,29 @@ from pathlib import Path
 
 from model_quarantine.hashutil import git_blob_sha1, sha256_file
 from model_quarantine.hub import HubClient
-from model_quarantine.inventory import iter_files
+from model_quarantine.inventory import iter_files, logical_path
 from model_quarantine.models import LayerResult, Verdict
 from model_quarantine.trust import is_trusted, publisher_of
 
 HASH_NOTE = "HF と同一という意味で、安全の保証ではない"
+API_UNREADABLE = "HF API を読めない"
+
+
+def origin_verification_complete(
+    result: LayerResult,
+    *,
+    repo: str | None,
+    hub: HubClient | None,
+    offline: bool,
+) -> bool:
+    """True when L1 finished a Hub hash comparison for this request."""
+    if offline or hub is None or not repo:
+        return False
+    if API_UNREADABLE in result.reason:
+        return False
+    if "ハッシュ未照合" in result.reason or "repo が不明" in result.reason:
+        return False
+    return True
 
 
 def check_l1(
@@ -27,6 +45,7 @@ def check_l1(
     offline: bool = False,
 ) -> LayerResult:
     details: list[str] = []
+    root = logical_path(root)
     files = iter_files(root) if root.is_dir() else [root]
     base = root if root.is_dir() else root.parent
 
@@ -72,7 +91,7 @@ def check_l1(
             "L1",
             "出どころ",
             Verdict.WARN,
-            f"HF API を読めない: {exc}",
+            f"{API_UNREADABLE}: {exc}",
             details,
         )
 
