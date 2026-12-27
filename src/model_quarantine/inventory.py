@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 SKIP_DIR_NAMES = {".git", ".cache", "__pycache__", ".mq", ".huggingface"}
@@ -38,16 +39,44 @@ def logical_path(path: Path) -> Path:
     return parent / absolute.name
 
 
+def _walk(root: Path) -> tuple[list[Path], list[Path]]:
+    """Return regular files and directory symlinks without following the latter."""
+    files: list[Path] = []
+    dir_symlinks: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        base = Path(dirpath)
+        kept: list[str] = []
+        for name in dirnames:
+            child = base / name
+            if name in SKIP_DIR_NAMES:
+                continue
+            if child.is_symlink():
+                dir_symlinks.append(child)
+                continue
+            kept.append(name)
+        dirnames[:] = kept
+        for name in filenames:
+            path = base / name
+            if path.name in SKIP_FILE_NAMES:
+                continue
+            if path.is_file():
+                files.append(path)
+    files.sort()
+    dir_symlinks.sort()
+    return files, dir_symlinks
+
+
+def directory_symlinks(root: Path) -> list[Path]:
+    if not root.is_dir():
+        return []
+    _files, links = _walk(root)
+    return links
+
+
 def iter_files(root: Path) -> list[Path]:
     if root.is_file():
         return [root]
-    files: list[Path] = []
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
-            continue
-        if is_skipped(path.relative_to(root)):
-            continue
-        files.append(path)
+    files, _links = _walk(root)
     return files
 
 

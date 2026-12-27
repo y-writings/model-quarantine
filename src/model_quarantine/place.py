@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
 from model_quarantine.config import Settings
+from model_quarantine.errors import ModelQuarantineError
+from model_quarantine.inventory import SKIP_DIR_NAMES, directory_symlinks
 from model_quarantine.models import CheckResult
 
 META_NAME = ".mq-meta.json"
@@ -37,13 +40,64 @@ def default_dest(settings: Settings, repo: str, revision: str) -> Path:
     return settings.cache_home / "huggingface" / "mq" / repo.replace("/", "--") / revision
 
 
+def _resolved(path: Path) -> Path:
+    expanded = path.expanduser()
+    absolute = expanded if expanded.is_absolute() else Path.cwd() / expanded
+    if absolute.exists() or absolute.is_symlink():
+        return absolute.resolve()
+    return absolute.parent.resolve() / absolute.name
+
+
+def _reject_overlapping_dest(source: Path, dest: Path) -> None:
+    src = source.resolve()
+    dst = _resolved(dest)
+    if dst == src or src.is_relative_to(dst) or dst.is_relative_to(src):
+        raise ModelQuarantineError(
+            f"placement destination overlaps the source: dest={dst} source={src}"
+        )
+
+
+def _copy_verified_tree(source: Path, dest: Path) -> None:
+    dest.mkdir(parents=True, exist_ok=False)
+    for dirpath, dirnames, filenames in os.walk(source, followlinks=False):
+        base = Path(dirpath)
+        rel = base.relative_to(source)
+        target_dir = dest / rel
+        target_dir.mkdir(parents=True, exist_ok=True)
+        kept: list[str] = []
+        for name in dirnames:
+            child = base / name
+            if name in SKIP_DIR_NAMES:
+                continue
+            if child.is_symlink():
+                raise ModelQuarantineError(
+                    f"directory symlink is outside the verified set: {child}"
+                )
+            kept.append(name)
+        dirnames[:] = kept
+        for name in filenames:
+            if name == META_NAME:
+                continue
+            src_file = base / name
+            if src_file.is_symlink() and src_file.is_dir():
+                raise ModelQuarantineError(
+                    f"directory symlink is outside the verified set: {src_file}"
+                )
+            shutil.copy2(src_file, target_dir / name, follow_symlinks=True)
+
+
 def place_if_usable(result: CheckResult, source: Path, dest: Path) -> Path | None:
     if not result.usable:
         return None
+    _reject_overlapping_dest(source, dest)
+    if source.is_dir() and directory_symlinks(source):
+        raise ModelQuarantineError(
+            f"refusing to place a model with directory symlinks: {source}"
+        )
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
         shutil.rmtree(dest)
-    shutil.copytree(source, dest, ignore=shutil.ignore_patterns(META_NAME))
+    _copy_verified_tree(source, dest)
     return dest
 
 

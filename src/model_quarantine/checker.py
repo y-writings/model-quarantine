@@ -14,7 +14,12 @@ from model_quarantine.hashutil import (
     tool_versions,
 )
 from model_quarantine.hub import HubClient
-from model_quarantine.inventory import iter_files, logical_path, parse_hf_cache_identity
+from model_quarantine.inventory import (
+    directory_symlinks,
+    iter_files,
+    logical_path,
+    parse_hf_cache_identity,
+)
 from model_quarantine.layers.l0_format import check_l0
 from model_quarantine.layers.l1_origin import check_l1, origin_verification_complete
 from model_quarantine.layers.l2_template import check_l2
@@ -73,6 +78,11 @@ def check_path(
 
     store = allowlist or Allowlist(settings.allowlist_path)
     approval = store.approval_for(digest)
+
+    # A directory symlink does not change the hashed file set, so a prior
+    # PASS must not be reused after one appears.
+    if use_cache and path.is_dir() and directory_symlinks(path):
+        use_cache = False
 
     if use_cache:
         cached = store.lookup(

@@ -8,9 +8,13 @@ from pathlib import Path
 import pytest
 from gguf_radar.cdr import build_test_gguf
 
+from model_quarantine.checker import check_path
 from model_quarantine.cli import main
+from model_quarantine.config import load_settings
+from model_quarantine.errors import ModelQuarantineError
 from model_quarantine.models import EXIT_ERROR, EXIT_FAIL, EXIT_PASS, EXIT_WARN
 from model_quarantine.names import CLI_NAME
+from model_quarantine.place import place_if_usable
 from tests.conftest import REV, TRUSTED_REPO, FakeHub, write_safetensors_model
 
 CLEAN_TMPL = "{% for m in messages %}{{ m.role }}: {{ m.content }}{% endfor %}"
@@ -125,6 +129,53 @@ def test_approve_records_reason(iso_env: Path, monkeypatch: pytest.MonkeyPatch, 
 def test_no_force_flag() -> None:
     with pytest.raises(SystemExit):
         main(["approve", "/tmp", "--force"])
+
+
+def test_place_rejects_destination_that_overlaps_source(iso_env: Path) -> None:
+    source = write_safetensors_model(iso_env / "slot" / "rev")
+    settings = load_settings()
+    hub = FakeHub(source)
+    result = check_path(
+        source, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert result.usable
+
+    with pytest.raises(ModelQuarantineError, match="overlaps"):
+        place_if_usable(result, source, source)
+    assert (source / "model.safetensors").is_file()
+
+    ancestor = source.parent
+    sibling = ancestor / "keep-me.txt"
+    sibling.write_text("stay", encoding="utf-8")
+    with pytest.raises(ModelQuarantineError, match="overlaps"):
+        place_if_usable(result, source, ancestor)
+    assert (source / "model.safetensors").is_file()
+    assert sibling.read_text(encoding="utf-8") == "stay"
+
+    nested = source / "nested-dest"
+    with pytest.raises(ModelQuarantineError, match="overlaps"):
+        place_if_usable(result, source, nested)
+    assert (source / "model.safetensors").is_file()
+    assert not nested.exists()
+
+
+def test_place_does_not_copy_directory_symlink_contents(iso_env: Path) -> None:
+    source = write_safetensors_model(iso_env / "slot")
+    hidden = iso_env / "hidden"
+    hidden.mkdir()
+    (hidden / "modeling_hidden.py").write_text("x = 1\n", encoding="utf-8")
+    settings = load_settings()
+    hub = FakeHub(source)
+    result = check_path(
+        source, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert result.usable
+    (source / "linked").symlink_to(hidden, target_is_directory=True)
+    dest = iso_env / "placed"
+    with pytest.raises(ModelQuarantineError, match="directory symlink"):
+        place_if_usable(result, source, dest)
+    assert not dest.exists()
+    assert not (iso_env / "placed" / "linked" / "modeling_hidden.py").exists()
 
 
 def test_pull_places_pass_and_keeps_fail_in_quarantine(

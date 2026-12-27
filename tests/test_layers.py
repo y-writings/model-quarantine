@@ -464,6 +464,34 @@ def _write_hf_snapshot(root: Path) -> Path:
     return snap
 
 
+def test_directory_symlink_cannot_hide_uninspected_code(iso_env: Path) -> None:
+    hidden = iso_env / "hidden"
+    hidden.mkdir()
+    (hidden / "modeling_hidden.py").write_text("import os\n", encoding="utf-8")
+
+    settings = load_settings()
+    model = write_safetensors_model(iso_env / "model")
+    hub = FakeHub(model)
+    passed = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert passed.verdict is Verdict.PASS
+    assert passed.usable is True
+
+    (model / "linked").symlink_to(hidden, target_is_directory=True)
+    assert lookup(model, settings=settings) is None
+    result = check_path(
+        model, settings=settings, repo=TRUSTED_REPO, revision=REV, hub=hub
+    )
+    assert result.cache_hit is False
+    assert result.verdict is Verdict.FAIL
+    assert result.usable is False
+    l0 = next(layer for layer in result.layers if layer.layer == "L0")
+    assert l0.verdict is Verdict.FAIL
+    assert any("linked" in detail for detail in l0.details)
+    assert not any(item.path.endswith("modeling_hidden.py") for item in result.files)
+
+
 def test_hf_snapshot_symlink_keeps_identity_and_suffix(iso_env: Path) -> None:
     snap = _write_hf_snapshot(iso_env)
     weight = snap / "model.safetensors"

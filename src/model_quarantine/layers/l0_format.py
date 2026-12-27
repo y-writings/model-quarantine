@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from model_quarantine.hashutil import read_prefix
-from model_quarantine.inventory import PICKLE_SUFFIXES, iter_files
+from model_quarantine.inventory import PICKLE_SUFFIXES, directory_symlinks, iter_files
 from model_quarantine.models import LayerResult, Verdict
 
 SAFETENSORS_SUFFIX = ".safetensors"
@@ -88,6 +88,19 @@ def _scan_pickle(path: Path) -> tuple[Verdict, list[str]]:
 
 
 def check_l0(root: Path) -> LayerResult:
+    linked = directory_symlinks(root) if root.is_dir() else []
+    if linked:
+        details = [
+            f"{path.relative_to(root).as_posix()}: ディレクトリのシンボリックリンクは検査できない"
+            for path in linked
+        ]
+        return LayerResult(
+            "L0",
+            "形式",
+            Verdict.FAIL,
+            "ディレクトリのシンボリックリンクがある（未検査の内容を配置しない）",
+            details,
+        )
     files = iter_files(root) if root.is_dir() else [root]
     pickle_files = [p for p in files if _looks_like_pickle(p)]
     safetensors = []

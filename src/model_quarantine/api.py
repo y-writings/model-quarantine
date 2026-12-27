@@ -10,7 +10,12 @@ from model_quarantine.config import Settings, load_settings
 from model_quarantine.errors import UnverifiedModelError
 from model_quarantine.hashutil import content_digest, digest_files, tool_fingerprint
 from model_quarantine.hub import LiveHubClient
-from model_quarantine.inventory import iter_files, logical_path, parse_hf_cache_identity
+from model_quarantine.inventory import (
+    directory_symlinks,
+    iter_files,
+    logical_path,
+    parse_hf_cache_identity,
+)
 from model_quarantine.place import read_meta
 from model_quarantine.models import CheckResult, Verdict
 from model_quarantine.trust import load_trust_list, trust_digest
@@ -48,6 +53,8 @@ def lookup(path: str | Path, *, settings: Settings | None = None) -> CheckResult
     settings = settings or load_settings()
     target = logical_path(Path(path))
     if not target.exists():
+        return None
+    if target.is_dir() and directory_symlinks(target):
         return None
     repo, revision = parse_hf_cache_identity(target)
     files = iter_files(target)
