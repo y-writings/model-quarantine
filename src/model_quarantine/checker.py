@@ -47,6 +47,17 @@ def check_path(
     inferred_repo, inferred_rev = parse_hf_cache_identity(path)
     repo = repo or inferred_repo
     revision = revision or inferred_rev
+    if (
+        hub is not None
+        and not offline
+        and repo
+        and (not revision or len(str(revision)) != 40)
+    ):
+        try:
+            revision = hub.resolve_revision(repo, revision)
+        except Exception:
+            # L1 reports an unresolved revision; do not skip the rest of the check.
+            pass
 
     files_on_disk = iter_files(path)
     digest_root = path if path.is_dir() else path.parent

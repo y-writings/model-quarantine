@@ -11,6 +11,7 @@ from model_quarantine.errors import UnverifiedModelError
 from model_quarantine.hashutil import content_digest, digest_files, tool_fingerprint
 from model_quarantine.hub import LiveHubClient
 from model_quarantine.inventory import iter_files, logical_path, parse_hf_cache_identity
+from model_quarantine.place import read_meta
 from model_quarantine.models import CheckResult, Verdict
 from model_quarantine.trust import load_trust_list, trust_digest
 
@@ -25,8 +26,15 @@ def check(
 ) -> CheckResult:
     settings = settings or load_settings()
     hub = None if offline else LiveHubClient(token=settings.hf_token)
+    target = logical_path(Path(path))
+    inferred_repo, inferred_rev = parse_hf_cache_identity(target)
+    meta = read_meta(target) if target.exists() else {}
+    repo = repo or inferred_repo or meta.get("repo")
+    revision = revision or inferred_rev or meta.get("revision")
+    if hub is not None and repo and (not revision or len(str(revision)) != 40):
+        revision = hub.resolve_revision(repo, revision)
     return check_path(
-        Path(path),
+        target,
         settings=settings,
         repo=repo,
         revision=revision,

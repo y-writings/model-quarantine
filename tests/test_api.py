@@ -4,10 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from model_quarantine.api import ensure_verified, lookup
+from model_quarantine.api import check, ensure_verified, lookup
 from model_quarantine.checker import check_path
 from model_quarantine.config import load_settings
 from model_quarantine.errors import UnverifiedModelError
+from model_quarantine.models import Verdict
 from tests.conftest import REV, TRUSTED_REPO, FakeHub, write_safetensors_model
 
 
@@ -23,6 +24,21 @@ def test_ensure_verified_pass(iso_env: Path) -> None:
     verified = ensure_verified(model, settings=settings)
     assert verified.usable
     assert verified.cache_hit is True
+
+
+def test_api_check_resolves_missing_and_branch_revisions(
+    iso_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = write_safetensors_model(iso_env / "model")
+    hub = FakeHub(model)
+    monkeypatch.setattr("model_quarantine.api.LiveHubClient", lambda token=None: hub)
+    settings = load_settings()
+    missing = check(model, repo=TRUSTED_REPO, settings=settings)
+    assert missing.revision == REV
+    assert missing.verdict is Verdict.PASS
+    branched = check(model, repo=TRUSTED_REPO, revision="main", settings=settings)
+    assert branched.revision == REV
+    assert branched.verdict is Verdict.PASS
 
 
 def test_ensure_verified_warn_raises(iso_env: Path) -> None:

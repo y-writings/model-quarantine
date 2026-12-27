@@ -39,6 +39,44 @@ def test_l0_pass_safetensors(tmp_path: Path) -> None:
     assert "safetensors" in result.reason
 
 
+def _zip_with_pickle(payload: bytes) -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("archive/data.pkl", payload)
+    return buf.getvalue()
+
+
+def test_l0_scans_zip_disguised_as_safetensors(tmp_path: Path) -> None:
+    model = tmp_path / "m"
+    model.mkdir()
+    (model / "config.json").write_text("{}", encoding="utf-8")
+    (model / "model.safetensors").write_bytes(_zip_with_pickle(pickle.dumps({"w": [1, 2, 3]})))
+    result = check_l0(model)
+    assert result.verdict is Verdict.WARN
+    assert "safetensors のみ" not in result.reason
+    assert "pickle" in result.reason
+
+
+def test_l0_fail_dangerous_zip_disguised_as_safetensors(tmp_path: Path) -> None:
+    model = tmp_path / "m"
+    model.mkdir()
+    (model / "model.safetensors").write_bytes(_zip_with_pickle(pickle.dumps(_Evil())))
+    result = check_l0(model)
+    assert result.verdict is Verdict.FAIL
+
+
+def test_l0_warn_invalid_safetensors_bytes(tmp_path: Path) -> None:
+    model = tmp_path / "m"
+    model.mkdir()
+    (model / "model.safetensors").write_bytes(b"safetensors-fixture")
+    result = check_l0(model)
+    assert result.verdict is Verdict.WARN
+    assert "safetensors のみ" not in result.reason
+
+
 def test_l0_warn_clean_pickle(tmp_path: Path) -> None:
     model = tmp_path / "m"
     model.mkdir()

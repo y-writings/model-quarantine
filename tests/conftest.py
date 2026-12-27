@@ -78,11 +78,18 @@ def iso_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+def minimal_safetensors_bytes() -> bytes:
+    header = json.dumps(
+        {"w": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}},
+        separators=(",", ":"),
+    ).encode()
+    return len(header).to_bytes(8, "little") + header + b"\x00\x00\x00\x00"
+
+
 def write_safetensors_model(root: Path, *, template: str | None = None, code: str | None = None) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     (root / "config.json").write_text(json.dumps({"model_type": "demo"}), encoding="utf-8")
-    # Minimal placeholder weights; L0 keys off the suffix when no pickle is present.
-    (root / "model.safetensors").write_bytes(b"safetensors-fixture")
+    (root / "model.safetensors").write_bytes(minimal_safetensors_bytes())
     if template is not None:
         (root / "chat_template.jinja").write_text(template, encoding="utf-8")
     if code is not None:

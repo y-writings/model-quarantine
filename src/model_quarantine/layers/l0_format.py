@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from model_quarantine.hashutil import read_prefix
@@ -10,17 +11,55 @@ from model_quarantine.models import LayerResult, Verdict
 
 SAFETENSORS_SUFFIX = ".safetensors"
 GGUF_MAGIC = b"GGUF"
+ZIP_MAGICS = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
+MAX_SAFETENSORS_HEADER = 100_000_000
+
+
+def _looks_like_zip(path: Path) -> bool:
+    try:
+        head = read_prefix(path, 4)
+    except OSError:
+        return False
+    return head[:4] in ZIP_MAGICS or head[:2] == b"PK"
 
 
 def _looks_like_pickle(path: Path) -> bool:
     if path.suffix.lower() in PICKLE_SUFFIXES:
         return True
     try:
-        head = read_prefix(path, 2)
+        head = read_prefix(path, 4)
     except OSError:
         return False
-    # Protocol 2+ pickle starts with 0x80; zip-based torch archives start with PK.
-    return head[:1] == b"\x80"
+    # Protocol 2+ pickle starts with 0x80. ZIP containers are inspected even
+    # when the filename claims another format.
+    return head[:1] == b"\x80" or _looks_like_zip(path)
+
+
+def _is_safetensors(path: Path) -> bool:
+    """True only when the bytes match the safetensors layout, not just the suffix."""
+    if _looks_like_zip(path):
+        return False
+    try:
+        prefix = read_prefix(path, 8)
+    except OSError:
+        return False
+    if len(prefix) < 8:
+        return False
+    header_len = int.from_bytes(prefix, "little")
+    if header_len <= 1 or header_len > MAX_SAFETENSORS_HEADER:
+        return False
+    try:
+        raw = read_prefix(path, 8 + min(header_len, MAX_SAFETENSORS_HEADER))
+    except OSError:
+        return False
+    header = raw[8 : 8 + header_len]
+    if len(header) != header_len or not header.lstrip().startswith(b"{"):
+        return False
+    try:
+        parsed = json.loads(header)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return isinstance(parsed, dict)
 
 
 def _scan_pickle(path: Path) -> tuple[Verdict, list[str]]:
@@ -51,7 +90,15 @@ def _scan_pickle(path: Path) -> tuple[Verdict, list[str]]:
 def check_l0(root: Path) -> LayerResult:
     files = iter_files(root) if root.is_dir() else [root]
     pickle_files = [p for p in files if _looks_like_pickle(p)]
-    safetensors = [p for p in files if p.suffix.lower() == SAFETENSORS_SUFFIX]
+    safetensors = []
+    invalid_safetensors = []
+    for path in files:
+        if path.suffix.lower() != SAFETENSORS_SUFFIX or path in pickle_files:
+            continue
+        if _is_safetensors(path):
+            safetensors.append(path)
+        else:
+            invalid_safetensors.append(path)
     ggufs = []
     for path in files:
         try:
@@ -79,6 +126,15 @@ def check_l0(root: Path) -> LayerResult:
         else:
             reason = "pickle あり（問題なしでも safetensors への切り替えを推奨）"
         return LayerResult("L0", "形式", verdict, reason, details)
+
+    if invalid_safetensors:
+        return LayerResult(
+            "L0",
+            "形式",
+            Verdict.WARN,
+            ".safetensors という名前だが safetensors 形式ではない",
+            [p.name for p in invalid_safetensors],
+        )
 
     kinds = []
     if safetensors:
