@@ -3,3 +3,11 @@
 .gh
 .opencode/plugins/entire.ts
 # end driftline
+
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+dist/
+build/
