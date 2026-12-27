@@ -1,2 +1,0 @@
-[console_scripts]
-mq = model_quarantine.cli:main
