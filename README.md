@@ -4,13 +4,13 @@ Hugging Face のモデルを、固定したリビジョンで取得してから�
 チェックを通っても「安全」とは言わない。ハッシュ一致は、手元のファイルが
 HF 上のそのリビジョンと同一であることだけを示す。
 
-コマンド名は未決。作業名は `mq`。変更するときは
+コマンド名は `mqur`。変更するときは
 `src/model_quarantine/names.py` の `CLI_NAME` と
 `pyproject.toml` の `[project.scripts]` を揃える。
 
 ## 前提
 
-- 入力は `mq pull <repo>@<40文字の commit sha>` だけ。rev を省略したときは
+- 入力は `mqur pull <repo>@<40文字の commit sha>` だけ。rev を省略したときは
   HF API で現在の commit sha を一度だけ解決し、その値を記録する。
 - ローカル path は受け付けない。
 - ツールが新規の隔離ディレクトリへ通常ファイルとして取得する。
@@ -27,9 +27,9 @@ python3 -m venv .venv
 . .venv/bin/activate
 pip install -e ".[dev]"
 
-mq pull LiquidAI/example@0123456789abcdef0123456789abcdef01234567 --dest ./models/example
-mq pull LiquidAI/example --dest ./models/example
-mq approve <quarantine-id> --reason "bundled loader reviewed"
+mqur pull LiquidAI/example@0123456789abcdef0123456789abcdef01234567 --dest ./models/example
+mqur pull LiquidAI/example --dest ./models/example
+mqur approve <quarantine-id> --reason "bundled loader reviewed"
 ```
 
 PASS のときだけ `--dest` へ移す。`--dest` は存在しないか空でなければならない。
