@@ -19,8 +19,8 @@ dependencies = [
 dev = ["pytest>=8"]
 
 [project.scripts]
-# Working CLI name. Keep in sync with model_quarantine.names.CLI_NAME.
-mq = "model_quarantine.cli:main"
+# CLI name. Keep in sync with model_quarantine.names.CLI_NAME.
+mqur = "model_quarantine.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

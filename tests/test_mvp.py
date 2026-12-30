@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,7 +13,9 @@ from model_quarantine.cli import main
 from model_quarantine.config import load_settings
 from model_quarantine.errors import ModelQuarantineError
 from model_quarantine.models import EXIT_ERROR, EXIT_FAIL, EXIT_PASS, EXIT_UNCHECKED, EXIT_WARN, Verdict
+from model_quarantine.names import CLI_NAME
 from model_quarantine.pipeline import approve, pull
+from model_quarantine.report import format_report
 from tests.conftest import (
     CLEAN_TMPL,
     MALICIOUS_TMPL,
@@ -283,3 +288,45 @@ def test_cli_json_and_exit_codes(iso_env: Path, monkeypatch: pytest.MonkeyPatch,
 
     code = main(["pull", f"{TRUSTED_REPO}@short", "--dest", str(iso_env / "bad")])
     assert code == EXIT_ERROR
+
+
+def test_cli_name_is_mqur() -> None:
+    assert CLI_NAME == "mqur"
+
+
+def test_cli_help_uses_mqur(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as raised:
+        main(["--help"])
+    assert raised.value.code == 0
+    help_text = capsys.readouterr().out
+    assert help_text.startswith(f"usage: {CLI_NAME}")
+    assert "mqur" in help_text
+
+
+def test_project_scripts_match_cli_name() -> None:
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    scripts = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["scripts"]
+    assert list(scripts) == [CLI_NAME]
+    assert scripts[CLI_NAME] == "model_quarantine.cli:main"
+
+
+def test_mqur_console_script_help() -> None:
+    mqur = shutil.which(CLI_NAME)
+    assert mqur is not None, f"{CLI_NAME} is not on PATH; install the package first"
+    completed = subprocess.run(
+        [mqur, "--help"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0
+    assert completed.stdout.startswith(f"usage: {CLI_NAME}")
+    assert "mqur" in completed.stdout
+
+
+def test_warn_report_suggests_mqur_approve(iso_env: Path) -> None:
+    hub = FakeHub(default_files())
+    result, _dest = _pull(iso_env, hub, repo=UNTRUSTED_REPO)
+    report = format_report(result)
+    assert f'{CLI_NAME} approve {result.quarantine_id} --reason "..."' in report
+    assert "mqur approve" in report
