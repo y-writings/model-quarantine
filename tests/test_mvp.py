@@ -330,4 +330,3 @@ def test_warn_report_suggests_mqur_approve(iso_env: Path) -> None:
     report = format_report(result)
     assert f'{CLI_NAME} approve {result.quarantine_id} --reason "..."' in report
     assert "mqur approve" in report
-
