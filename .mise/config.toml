@@ -1,2 +1,3 @@
-# This TOML file contains project-specific settings.
-# Add project-specific information here.
+[tasks.migrate-trust]
+description = "Move trust.json to the yororaji configuration directory"
+run = "python3 scripts/migrate_trust.py"
