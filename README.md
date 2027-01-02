@@ -50,8 +50,33 @@ FAIL は承認できない。承認記録には理由、時刻、repo、rev、in
 - L3: `.py` または config の `auto_map` があれば WARN。静的パターン解析はしない
 
 信頼リストは `src/model_quarantine/data/trust.json`。
-`~/.config/model-quarantine/trust.json` で追加または `trusted` による置き換えができる。
+macOS と Linux では `$HOME/.config/yororaji/model-quarantine/trust.json` の
+`publishers` と `converters` で追加、`trusted` で全体を置き換えられる。
 載っていることは出どころの分類であり、安全の意味ではない。
+
+### 既存の信頼リストを移す
+
+更新後、最初の `mqur pull` または `mqur approve` の前に、リポジトリのルートで実行する。
+旧ファイル `$HOME/.config/model-quarantine/trust.json` は自動では読まない。
+移行前は同梱リストだけが使われ、以前の `trusted` による除外も効かなくなる。
+
+```bash
+mise run migrate-trust
+```
+
+同じファイルシステム上の通常ファイルを内容・権限を保って移す。
+移動元がなければ再実行しても何も変わらない。両方にある場合は上書きせず停止する。
+内容を比較して必要な設定を新しい方にまとめ、旧ファイルを別名で保管する。
+
+`MQ_TRUST_FILE`、`MQ_CONFIG_HOME`、`XDG_CONFIG_HOME` は信頼リストの場所に影響しない。
+以前これらで別の場所を指定していた場合は、移行タスクの対象外なので、
+そのファイルを上記の新しい場所に手動で移す。移動先に既にある場合は先に内容を比較する。
+
+旧版に戻す場合は、コードを戻す前に次を実行して旧パスに戻す。
+
+```bash
+mise run migrate-trust -- --rollback
+```
 
 ## 出力と終了コード
 

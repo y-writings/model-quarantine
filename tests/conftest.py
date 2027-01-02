@@ -100,9 +100,8 @@ def default_files(**extra: bytes) -> dict[str, bytes]:
 
 @pytest.fixture
 def iso_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("MQ_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setenv("MQ_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("MQ_QUARANTINE_DIR", str(tmp_path / "quarantine"))
     return tmp_path
